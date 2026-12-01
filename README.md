@@ -22,6 +22,8 @@ launcher; this app runs beside it and does the things the panel itself does badl
   brightness), *motion nearby*, the motion level for tuning, the time before dimming, the dimmed
   brightness, the camera and proxy switches.
 
+![Testing the Bluetooth proxy: the panel with its Home Assistant dashboard, an ESP32-C3 test server, and an ESP32-P4 board showing the C3's log](docs/images/ble-proxy-test.jpg)
+
 The app is about 60 KB, has no dependencies, needs no root, and is built with a shell script, no Gradle.
 
 The [guide](docs/) covers the rest of what made the panel usable: a full backup of the eMMC before

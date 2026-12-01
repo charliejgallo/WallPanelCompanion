@@ -101,6 +101,12 @@ How it maps onto Android, and what that costs:
 - A connection belongs to the API client that opened it, as in ESPHome: its answers go only to
   that client, and it is closed when that client disconnects.
 
+![The proxy test: an ESP32-P4 board (left) showing the ESP32-C3's serial log while the panel (right) reads it over Bluetooth](images/ble-proxy-test.jpg)
+
+*The proxy under test: the ESP32-C3 test server in front, connected to an ESP32-P4 board
+([P4OS](https://github.com/charliejgallo/P4OS)) that shows its serial log, while the panel relays
+reads, writes and notifications between it and Home Assistant.*
+
 Tested through the panel with `aioesphomeapi`, over the encrypted API: a Xiaomi LYWSD02
 thermometer (the full service tree, reads, temperature notifications through its CCCD) and an
 ESP32-C3 running [test/esp32-gatt](../test/esp32-gatt), where [test/proxy_test.py](../test/proxy_test.py)
