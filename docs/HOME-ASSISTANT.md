@@ -84,14 +84,23 @@ How it maps onto Android, and what that costs:
   value handle + 1 + the descriptor's index, which is how GATT servers lay them out in practice.
   (`adb shell settings put global hidden_api_policy 1` would let it read the real one.)
 - Android runs one GATT operation at a time per connection: requests are queued.
-- When a device answers a read with "insufficient authentication", Android tries to pair by
-  itself and keeps the link busy, refusing everything else. After 9 s without an answer the app
-  reports the error and drops that connection, so Home Assistant can connect again cleanly.
-- Pairing with a PIN shows Android's own dialog on the panel.
+- **Pairing needs a tap on the panel.** When a device must be paired (Home Assistant asks for it,
+  or a read answers "insufficient authentication" and Android pairs by itself), Android shows a
+  *Pair with ...?* notification on the panel, because the app runs in the background, and waits
+  for someone to accept it. An ordinary app cannot accept it for you (that takes the system's
+  `BLUETOOTH_PRIVILEGED`). Once paired, the bond is kept. While Android is pairing, the app waits
+  up to 60 s for the operation; any other operation that gets no answer for 9 s is reported as an
+  error and the connection dropped, because Android keeps such a link busy and refuses everything
+  after it.
+- A connection belongs to the API client that opened it, as in ESPHome: its answers go only to
+  that client, and it is closed when that client disconnects.
 
-Tested through the panel with `aioesphomeapi`: a Xiaomi LYWSD02 thermometer (connect in about
-2 s, MTU 132, the full service tree, reads, temperature notifications through its CCCD) and the
-test firmware in [test/esp32-gatt](../test/esp32-gatt) with [test/proxy_test.py](../test/proxy_test.py).
+Tested through the panel with `aioesphomeapi`, over the encrypted API: a Xiaomi LYWSD02
+thermometer (the full service tree, reads, temperature notifications through its CCCD) and an
+ESP32-C3 running [test/esp32-gatt](../test/esp32-gatt), where [test/proxy_test.py](../test/proxy_test.py)
+passes all 14 checks: connect (1.1 s, MTU 247), services, read, a 200-byte write read back, 20
+writes without response, notifications, indications, an encrypted read (after accepting the
+pairing notification), pair, clear cache, disconnect, unpair and the free slots.
 
 ### Encryption
 

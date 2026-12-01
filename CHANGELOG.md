@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.2 — 2026-12-01
+
+- A GATT connection belongs to the API client that opened it: its answers go only there, and it is
+  closed when that client leaves (before, a test client leaving with Home Assistant still
+  connected left the BLE connection open).
+- While Android is pairing a device, an operation waits up to 60 s, so someone can accept the
+  pairing notification on the panel.
+- test/esp32-gatt only updates the characteristics the peer subscribed to (a pending update held
+  NimBLE's indication queue). test/proxy_test.py: 14 of 14 through the panel, encrypted.
+
 ## 0.4.1 — 2026-12-01
 
 - Fixed a crash: an advertisement sent while the API connection was closing (a race on the output
