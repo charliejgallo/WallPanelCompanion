@@ -1,0 +1,79 @@
+# Building
+
+No Gradle and no dependencies: `build.sh` runs the SDK's tools by hand (aapt2, javac, d8,
+zipalign, apksigner). It needs a JDK 17 and two SDK packages:
+
+```bash
+brew install openjdk@17 android-commandlinetools
+sdkmanager --sdk_root=$HOME/Library/Android/sdk "platforms;android-30" "build-tools;34.0.0"
+./build.sh                       # -> dist/wallpanel-<version>.apk
+```
+
+`JAVA_HOME` and `ANDROID_HOME` override the defaults. The first build creates
+`app/release.keystore` (not in git): keep it, since Android only accepts an update signed with the
+same key.
+
+## Installing
+
+```bash
+tools/install.sh 192.168.1.50
+```
+
+It installs the APK and grants what the app needs, which on a normal phone the user would grant by
+hand: drawing over other apps (the touch watcher and the wake shield), changing system settings
+(brightness and screen timeout), the camera, location (Android 11 only returns BLE scan results
+with it), and leaving battery optimisation. Then it starts the service through `StartActivity`,
+because Android 11 only lets a service use the camera and location when it was started from the
+foreground. At boot, `BootReceiver` does the same.
+
+## Settings from adb
+
+Every setting is an extra for the service (`--ei` for numbers, `--es` for text):
+
+```bash
+adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --ei timeout_s 90 --ei motion_pct 15
+```
+
+| Key | Default | |
+|---|---|---|
+| `timeout_s` | 60 | seconds without touch or motion before dimming |
+| `bright_awake`, `bright_dim` | 200, 6 | backlight, 0-255 |
+| `shield_alpha` | 0 | black layer over the screen while dimmed, 0-230 |
+| `motion_enabled`, `motion_pct`, `motion_wake_s` | 1, 12, 15 | camera on, threshold %, seconds on after motion |
+| `cell_delta`, `camera_fps` | 14, 4 | per-cell luma change, frames analysed per second |
+| `keep_screen_on` | 1 | set Android's screen timeout to the maximum |
+| `ble_enabled`, `api_port` | 1, 6053 | Bluetooth proxy |
+| `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass` | -, 1883 | broker |
+| `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |
+| `id_prefix` | `wallpanel` | first part of the MQTT topics and unique ids |
+
+And commands: `--es cmd dim`, `--es cmd wake`, `--es led ON`, `--es led_rgb 255,0,0`,
+`--es led_effect blink`, `--es led_notify '{"color":"green","seconds":5}'`.
+
+## Status
+
+```bash
+adb shell dumpsys activity service com.charlie.wallpanel/.PanelService
+```
+
+```
+version=0.3.0 prefix=wallpanel lang=en
+screen=on left=54s touches=3
+motion=0% threshold=12% max10s=16 motionOn=false
+camera=ok 176x144 [15, 20] luma=30
+mqtt=connected to 192.168.1.10
+ble=scanning adverts/min=1046 api=streaming to 192.168.1.10
+...
+```
+
+## How it works
+
+| File | |
+|---|---|
+| `PanelService` | The foreground service: screen state, overlays, MQTT discovery and commands. |
+| `MotionDetector` | Camera2 at the smallest YUV size; a 32×24 grid of mean luma, minus the whole frame's change, gives the % of cells that changed. |
+| `Leds` | The `adw` GPIOs and the effect patterns. |
+| `Mqtt` | A minimal MQTT 3.1.1 client (QoS 0, retain, last will). |
+| `EspApi`, `Proto` | ESPHome native API, plaintext framing, the messages a passive proxy needs. |
+| `BleScanner` | Android's LE scanner, raw advertisements batched every 100 ms. |
+| `MainActivity` | Status and settings, in English or Spanish. |

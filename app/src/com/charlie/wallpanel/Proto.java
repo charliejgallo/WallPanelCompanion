@@ -1,0 +1,106 @@
+package com.charlie.wallpanel;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+/** Just enough protobuf for the ESPHome native API: varints, zigzag, strings, bytes, nested messages. */
+final class Proto {
+    private final ByteArrayOutputStream b = new ByteArrayOutputStream(64);
+
+    Proto uint(int field, long v) {
+        if (v == 0) return this;
+        key(field, 0);
+        varint(b, v);
+        return this;
+    }
+
+    /** Written even when zero (ESPHome marks some fields "force"). */
+    Proto uintForced(int field, long v) {
+        key(field, 0);
+        varint(b, v);
+        return this;
+    }
+
+    Proto sintForced(int field, int v) {
+        key(field, 0);
+        varint(b, ((v << 1) ^ (v >> 31)) & 0xffffffffL); // zigzag (sint32)
+        return this;
+    }
+
+    Proto bool(int field, boolean v) { return v ? uint(field, 1) : this; }
+
+    Proto str(int field, String s) {
+        if (s == null || s.isEmpty()) return this;
+        return bytes(field, s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    Proto bytes(int field, byte[] d) {
+        key(field, 2);
+        varint(b, d.length);
+        b.write(d, 0, d.length);
+        return this;
+    }
+
+    byte[] toBytes() { return b.toByteArray(); }
+
+    private void key(int field, int wire) { varint(b, ((long) field << 3) | wire); }
+
+    static void varint(ByteArrayOutputStream o, long v) {
+        while ((v & ~0x7FL) != 0) {
+            o.write((int) ((v & 0x7F) | 0x80));
+            v >>>= 7;
+        }
+        o.write((int) v);
+    }
+
+    static long readVarint(InputStream in) throws IOException {
+        long v = 0;
+        int shift = 0;
+        while (true) {
+            int c = in.read();
+            if (c < 0) throw new IOException("closed");
+            v |= (long) (c & 0x7F) << shift;
+            if ((c & 0x80) == 0) return v;
+            shift += 7;
+            if (shift > 63) throw new IOException("bad varint");
+        }
+    }
+
+    /** Reads one unsigned varint field from a message body; returns def if absent. */
+    static long field(byte[] msg, int wanted, long def) {
+        int i = 0;
+        try {
+            while (i < msg.length) {
+                long[] kv = varintAt(msg, i);
+                i = (int) kv[1];
+                int field = (int) (kv[0] >>> 3), wire = (int) (kv[0] & 7);
+                if (wire == 0) {
+                    long[] v = varintAt(msg, i);
+                    i = (int) v[1];
+                    if (field == wanted) return v[0];
+                } else if (wire == 2) {
+                    long[] len = varintAt(msg, i);
+                    i = (int) (len[1] + len[0]);
+                } else if (wire == 5) {
+                    i += 4;
+                } else if (wire == 1) {
+                    i += 8;
+                } else return def;
+            }
+        } catch (ArrayIndexOutOfBoundsException ignored) { }
+        return def;
+    }
+
+    private static long[] varintAt(byte[] d, int i) {
+        long v = 0;
+        int shift = 0;
+        while (true) {
+            int c = d[i++] & 0xff;
+            v |= (long) (c & 0x7F) << shift;
+            if ((c & 0x80) == 0) return new long[]{v, i};
+            shift += 7;
+        }
+    }
+}

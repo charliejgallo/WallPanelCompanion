@@ -1,0 +1,551 @@
+package com.charlie.wallpanel;
+
+import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
+import java.security.MessageDigest;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The whole companion runs in this foreground service:
+ * - screen: dims after a while with no touch and no motion in front of the camera; a touch
+ *   anywhere wakes it for TIMEOUT seconds, motion for MOTION_WAKE seconds; while dimmed a
+ *   transparent shield takes the first touch, so waking the panel never presses a dashboard button;
+ * - LED strips, MQTT discovery for Home Assistant, and the ESPHome Bluetooth proxy.
+ */
+public class PanelService extends Service implements MotionDetector.Listener, Mqtt.Listener,
+        BleScanner.Sink, EspApi.Listener {
+    static final String TAG = "WallPanel";
+    static volatile PanelService instance;
+
+    Cfg cfg;
+    private Handler h;
+    private WindowManager wm;
+    private View watcher, shield;
+    private volatile boolean dimmed;
+    private long deadline, ignoreMotionUntil, motionOffAt;
+    private boolean motionOn;
+    private MotionDetector motion;
+    private Mqtt mqtt;
+    private String mqttKey;
+    private Leds leds;
+    private BleScanner ble;
+    private EspApi api;
+    private String base, devId, prefix;
+    private int lastBrightness = -1;
+    private final ExecutorService sender = Executors.newSingleThreadExecutor();
+
+    // live state, for the settings screen and `dumpsys`
+    volatile int motionLevel, touches;
+    volatile String cameraState = "-", mqttState = "not configured", apiState = "off";
+    private int lastSentLevel = -1;
+    private long lastLevelSent;
+    private final int[] levelHist = new int[40]; // ~10 s at 4 fps
+    private int levelPos;
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        instance = this;
+        cfg = new Cfg(this);
+        h = new Handler(Looper.getMainLooper());
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        devId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+        prefix = cfg.s(Cfg.ID_PREFIX);
+        base = prefix + "/" + devId;
+
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("panel", "Wall Panel Companion", NotificationManager.IMPORTANCE_MIN));
+        Notification n = new Notification.Builder(this, "panel")
+                .setContentTitle("Wall Panel Companion")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setOngoing(true).build();
+        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+
+        addWatcher();
+        if (Leds.available()) {
+            leds = new Leds();
+            leds.set(cfg.p.getBoolean("led_on", false), cfg.p.getInt("led_mask", Leds.R | Leds.G | Leds.B),
+                    cfg.p.getString("led_effect", Leds.SOLID));
+        }
+        motion = new MotionDetector(this, this);
+        ble = new BleScanner(this, this);
+        applyConfig();
+        wake(cfg.i(Cfg.TIMEOUT));
+        h.post(tick);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) return START_STICKY;
+        if (cfg.apply(intent.getExtras())) applyConfig();
+        String cmd = intent.getStringExtra("cmd");
+        if ("dim".equals(cmd)) dim();
+        if ("wake".equals(cmd)) wake(cfg.i(Cfg.TIMEOUT));
+        for (String k : new String[]{"led", "led_rgb", "led_effect", "led_notify"}) {
+            String v = intent.getStringExtra(k);
+            if (v != null) handleLed(k, v);
+        }
+        return START_STICKY;
+    }
+
+    @Override public void onDestroy() {
+        instance = null;
+        h.removeCallbacksAndMessages(null);
+        motion.stop();
+        ble.stop();
+        if (api != null) api.stop();
+        if (mqtt != null) mqtt.stop();
+        if (leds != null) leds.shutdown();
+        removeShield();
+        try { if (watcher != null) wm.removeView(watcher); } catch (Exception ignored) { }
+        setBrightness(cfg.i(Cfg.BRIGHT));
+        super.onDestroy();
+    }
+
+    /** Re-reads the settings: camera, Bluetooth proxy, MQTT, keep-on, brightness. */
+    void applyConfig() {
+        if (cfg.i(Cfg.KEEP_ON) == 1 && Settings.System.canWrite(this)) {
+            try {
+                Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, Integer.MAX_VALUE);
+            } catch (Exception e) { Log.w(TAG, "screen timeout", e); }
+        }
+        motion.setParams(cfg.i(Cfg.FPS), cfg.i(Cfg.CELL_DELTA));
+        if (cfg.i(Cfg.MOTION_ON) == 1) motion.start(); else motion.stop();
+        setBrightness(dimmed ? cfg.i(Cfg.DIM) : cfg.i(Cfg.BRIGHT));
+        if (shield != null) shield.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
+        applyBle();
+        restartMqtt();
+        publishAll();
+    }
+
+    // ---------------------------------------------------------------- screen
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            long now = SystemClock.uptimeMillis();
+            if (!dimmed && now >= deadline) dim();
+            if (motionOn && now >= motionOffAt) { motionOn = false; pub("motion", "OFF"); }
+            h.postDelayed(this, 250);
+        }
+    };
+
+    void dim() {
+        if (dimmed) return;
+        dimmed = true;
+        ignoreMotionUntil = SystemClock.uptimeMillis() + 2500; // the screen's own light changes the picture
+        setBrightness(cfg.i(Cfg.DIM));
+        addShield();
+        publishScreen();
+    }
+
+    /** Wakes the screen if needed and keeps it on for at least `secs` seconds. */
+    void wake(int secs) {
+        long now = SystemClock.uptimeMillis();
+        deadline = Math.max(deadline, now + secs * 1000L);
+        if (!dimmed && watcher != null && lastBrightness == cfg.i(Cfg.BRIGHT)) return;
+        dimmed = false;
+        ignoreMotionUntil = now + 2500;
+        setBrightness(cfg.i(Cfg.BRIGHT));
+        removeShield();
+        publishScreen();
+    }
+
+    private void onTouchAnywhere() {
+        touches++;
+        deadline = SystemClock.uptimeMillis() + cfg.i(Cfg.TIMEOUT) * 1000L; // a touch restarts the full time
+        if (dimmed) wake(cfg.i(Cfg.TIMEOUT));
+    }
+
+    private void setBrightness(int v) {
+        lastBrightness = v;
+        if (!Settings.System.canWrite(this)) return;
+        ContentResolver cr = getContentResolver();
+        try {
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, v);
+        } catch (Exception e) { Log.w(TAG, "brightness", e); }
+    }
+
+    /** A 1x1 overlay with WATCH_OUTSIDE_TOUCH: told about every touch on any app, without taking it. */
+    @SuppressLint("ClickableViewAccessibility")
+    private void addWatcher() {
+        if (!Settings.canDrawOverlays(this)) return;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        watcher = new View(this);
+        watcher.setOnTouchListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_OUTSIDE || a == MotionEvent.ACTION_DOWN) onTouchAnywhere();
+            return false;
+        });
+        try { wm.addView(watcher, lp); } catch (Exception e) { watcher = null; Log.w(TAG, "watcher", e); }
+    }
+
+    /** Full-screen overlay while dimmed: eats the first touch (and can darken further). */
+    @SuppressLint("ClickableViewAccessibility")
+    private void addShield() {
+        if (shield != null || !Settings.canDrawOverlays(this)) return;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        View v = new View(this);
+        v.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
+        v.setOnTouchListener((x, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) onTouchAnywhere();
+            return true;
+        });
+        try { wm.addView(v, lp); shield = v; } catch (Exception e) { Log.w(TAG, "shield", e); }
+    }
+
+    private void removeShield() {
+        if (shield == null) return;
+        try { wm.removeView(shield); } catch (Exception ignored) { }
+        shield = null;
+    }
+
+    boolean isDimmed() { return dimmed; }
+
+    long secondsLeft() { return dimmed ? 0 : Math.max(0, (deadline - SystemClock.uptimeMillis()) / 1000); }
+
+    // ---------------------------------------------------------------- camera
+
+    @Override public void onMotionLevel(int pct) {
+        motionLevel = pct;
+        levelHist[levelPos++ % levelHist.length] = pct;
+        long now = SystemClock.uptimeMillis();
+        if (Math.abs(pct - lastSentLevel) >= 2 && now - lastLevelSent > 1000 || now - lastLevelSent > 30000) {
+            lastSentLevel = pct;
+            lastLevelSent = now;
+            pub("motion_level", String.valueOf(pct));
+        }
+        if (pct < cfg.i(Cfg.MOTION_PCT)) return;
+        h.post(() -> {
+            long t = SystemClock.uptimeMillis();
+            if (t < ignoreMotionUntil) return;
+            motionOffAt = t + 5000;
+            if (!motionOn) { motionOn = true; pub("motion", "ON"); }
+            wake(cfg.i(Cfg.MOTION_WAKE));
+        });
+    }
+
+    @Override public void onCameraState(String s) { cameraState = s; Log.i(TAG, "camera: " + s); }
+
+    private int maxLevel10s() {
+        int m = 0;
+        for (int v : levelHist) m = Math.max(m, v);
+        return m;
+    }
+
+    // ---------------------------------------------------------------- Bluetooth proxy
+
+    private void applyBle() {
+        boolean want = cfg.i(Cfg.BLE_ON) == 1;
+        if (want && api == null) {
+            String mac = fakeMac(0), name = hostname(cfg.s(Cfg.NAME));
+            api = new EspApi(this, cfg.i(Cfg.API_PORT), name, cfg.s(Cfg.NAME), mac, fakeMac(1),
+                    Build.HARDWARE + " Android " + Build.VERSION.RELEASE, this);
+            api.start();
+            ble.start();
+        } else if (!want && api != null) {
+            ble.stop();
+            api.stop();
+            api = null;
+            apiState = "off";
+        }
+    }
+
+    @Override public void onAdvertisements(List<byte[]> ads) {
+        EspApi a = api;
+        if (a != null) a.sendAdvertisements(ads);
+    }
+
+    @Override public void onApiState(String s) { apiState = s; Log.i(TAG, "esphome api: " + s); }
+
+    /**
+     * A stable, locally administered MAC derived from ANDROID_ID: Home Assistant keys ESPHome
+     * devices by MAC, and Android 11 hides the real ones from apps.
+     */
+    private String fakeMac(int variant) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest((devId + "wallpanel").getBytes("UTF-8"));
+            d[0] = (byte) ((d[0] & 0xFC) | 0x02);
+            d[5] = (byte) (d[5] ^ variant);
+            StringBuilder s = new StringBuilder();
+            for (int i = 0; i < 6; i++) s.append(i == 0 ? "" : ":").append(String.format("%02X", d[i] & 0xff));
+            return s.toString();
+        } catch (Exception e) {
+            return "02:00:00:00:00:0" + variant;
+        }
+    }
+
+    /** ESPHome node names are hostnames: lowercase, digits and '-', at most 31 characters. */
+    static String hostname(String s) {
+        String n = java.text.Normalizer.normalize(s.toLowerCase(), java.text.Normalizer.Form.NFD)
+                .replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        if (n.isEmpty()) n = "wall-panel";
+        return n.length() > 31 ? n.substring(0, 31) : n;
+    }
+
+    // ---------------------------------------------------------------- MQTT / Home Assistant
+
+    private void restartMqtt() {
+        String host = cfg.s(Cfg.MQTT_HOST);
+        String key = host + cfg.i(Cfg.MQTT_PORT) + cfg.s(Cfg.MQTT_USER) + cfg.s(Cfg.MQTT_PASS).hashCode();
+        if (mqtt != null && key.equals(mqttKey)) return;
+        if (mqtt != null) { final Mqtt old = mqtt; new Thread(old::stop).start(); mqtt = null; }
+        mqttKey = key;
+        if (host.isEmpty()) { mqttState = "not configured"; return; }
+        mqttState = "connecting…";
+        mqtt = new Mqtt(host, cfg.i(Cfg.MQTT_PORT), cfg.s(Cfg.MQTT_USER), cfg.s(Cfg.MQTT_PASS),
+                prefix + "-" + devId, base + "/status", this);
+        mqtt.start();
+    }
+
+    @Override public void onMqttState(String s) { mqttState = s; Log.i(TAG, "mqtt: " + s); }
+
+    /**
+     * Unique id of an entity. Panels set up with the first version ("atenuador", in Spanish) keep
+     * their old ids so Home Assistant keeps the same entities.
+     */
+    private String uid(String key) {
+        String k = key;
+        if ("atenuador".equals(prefix)) {
+            switch (key) {
+                case "screen": k = "pantalla"; break;
+                case "motion": k = "movimiento"; break;
+                case "motion_level": k = "nivel"; break;
+                case "camera": k = "camara"; break;
+                case "leds": k = "tiras"; break;
+            }
+        }
+        return prefix + "_" + devId + "_" + k;
+    }
+
+    @Override public void onMqttConnected(Mqtt m) {
+        try {
+            JSONObject dev = new JSONObject()
+                    .put("identifiers", new JSONArray().put(prefix + "_" + devId))
+                    .put("name", cfg.s(Cfg.NAME))
+                    .put("manufacturer", Build.MANUFACTURER)
+                    .put("model", Build.MODEL + " (Android " + Build.VERSION.RELEASE + ")")
+                    .put("sw_version", "Wall Panel Companion " + BuildInfo.VERSION);
+            String p = "homeassistant/";
+
+            m.publish(p + "light/" + uid("screen") + "/config", entity(dev, "screen", cfg.tr("Screen", "Pantalla"), "mdi:tablet-dashboard")
+                    .put("cmd_t", base + "/screen/set").put("stat_t", base + "/screen/state")
+                    .put("bri_cmd_t", base + "/bright_awake/set").put("bri_stat_t", base + "/bright_awake/state")
+                    .put("bri_scl", 255).toString(), true);
+
+            m.publish(p + "binary_sensor/" + uid("motion") + "/config", entity(dev, "motion", cfg.tr("Motion nearby", "Movimiento cerca"), null)
+                    .put("stat_t", base + "/motion").put("dev_cla", "motion").toString(), true);
+
+            m.publish(p + "sensor/" + uid("motion_level") + "/config", entity(dev, "motion_level", cfg.tr("Motion level", "Nivel de movimiento"), "mdi:motion-sensor")
+                    .put("stat_t", base + "/motion_level").put("unit_of_meas", "%")
+                    .put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
+
+            m.publish(p + "switch/" + uid("camera") + "/config", entity(dev, "camera", cfg.tr("Camera detection", "Detección por cámara"), "mdi:cctv")
+                    .put("cmd_t", base + "/motion_enabled/set").put("stat_t", base + "/motion_enabled/state")
+                    .put("ent_cat", "config").toString(), true);
+
+            m.publish(p + "switch/" + uid("ble") + "/config", entity(dev, "ble", cfg.tr("Bluetooth proxy", "Proxy Bluetooth"), "mdi:bluetooth-connect")
+                    .put("cmd_t", base + "/ble_enabled/set").put("stat_t", base + "/ble_enabled/state")
+                    .put("ent_cat", "config").toString(), true);
+
+            m.publish(p + "sensor/" + uid("ble_rate") + "/config", entity(dev, "ble_rate", cfg.tr("BLE advertisements", "Anuncios BLE"), "mdi:bluetooth-audio")
+                    .put("stat_t", base + "/ble_rate").put("unit_of_meas", "/min")
+                    .put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
+
+            number(m, dev, Cfg.TIMEOUT, cfg.tr("Time to dim", "Tiempo hasta atenuar"), "s", 5, 3600, 5, "mdi:timer-outline");
+            number(m, dev, Cfg.DIM, cfg.tr("Dimmed brightness", "Brillo atenuado"), null, 0, 255, 1, "mdi:brightness-4");
+            number(m, dev, Cfg.MOTION_PCT, cfg.tr("Motion threshold", "Umbral de movimiento"), "%", 1, 90, 1, "mdi:tune");
+            number(m, dev, Cfg.MOTION_WAKE, cfg.tr("On after motion", "Encendida por movimiento"), "s", 2, 600, 1, "mdi:walk");
+            number(m, dev, Cfg.SHIELD_ALPHA, cfg.tr("Extra darkening", "Oscurecimiento extra"), null, 0, 230, 5, "mdi:circle-half-full");
+
+            if (leds != null) {
+                JSONArray fx = new JSONArray();
+                for (String e : Leds.EFFECTS) fx.put(Leds.label(e, cfg.es()));
+                m.publish(p + "light/" + uid("leds") + "/config", entity(dev, "leds", cfg.tr("LED strips", "Tiras LED"), "mdi:led-strip-variant")
+                        .put("cmd_t", base + "/led/set").put("stat_t", base + "/led/state")
+                        .put("rgb_cmd_t", base + "/led_rgb/set").put("rgb_stat_t", base + "/led_rgb/state")
+                        .put("fx_cmd_t", base + "/led_effect/set").put("fx_stat_t", base + "/led_effect/state")
+                        .put("fx_list", fx).toString(), true);
+            }
+
+            m.subscribe(base + "/+/set");
+            m.publish(base + "/status", "online", true);
+            publishAll();
+        } catch (Exception e) {
+            Log.w(TAG, "discovery", e);
+        }
+    }
+
+    private JSONObject entity(JSONObject dev, String key, String name, String icon) throws Exception {
+        JSONObject o = new JSONObject().put("uniq_id", uid(key)).put("obj_id", uid(key)).put("name", name)
+                .put("avty_t", base + "/status").put("dev", dev);
+        if (icon != null) o.put("ic", icon);
+        return o;
+    }
+
+    private void number(Mqtt m, JSONObject dev, String key, String name, String unit,
+                        int min, int max, int step, String icon) throws Exception {
+        JSONObject o = entity(dev, key, name, icon)
+                .put("cmd_t", base + "/" + key + "/set").put("stat_t", base + "/" + key + "/state")
+                .put("min", min).put("max", max).put("step", step).put("mode", "box").put("ent_cat", "config");
+        if (unit != null) o.put("unit_of_meas", unit);
+        m.publish("homeassistant/number/" + uid(key) + "/config", o.toString(), true);
+    }
+
+    @Override public void onMqttMessage(String topic, String payload) {
+        if (!topic.startsWith(base + "/") || !topic.endsWith("/set")) return;
+        final String key = topic.substring(base.length() + 1, topic.length() - 4);
+        final String val = payload.trim();
+        if (key.startsWith("led")) { h.post(() -> handleLed(key, val)); return; }
+        h.post(() -> {
+            switch (key) {
+                case "screen":
+                    deadline = 0;
+                    if (val.equalsIgnoreCase("OFF")) dim(); else wake(cfg.i(Cfg.TIMEOUT));
+                    break;
+                case "motion_enabled":
+                case "ble_enabled":
+                    cfg.setI(key, val.equalsIgnoreCase("ON") ? 1 : 0);
+                    applyConfig();
+                    break;
+                default:
+                    for (String k : Cfg.INTS) {
+                        if (!k.equals(key)) continue;
+                        try { cfg.setI(k, (int) Math.round(Double.parseDouble(val))); } catch (Exception ignored) { }
+                        if (Cfg.BRIGHT.equals(k)) { deadline = 0; wake(cfg.i(Cfg.TIMEOUT)); }
+                        applyConfig();
+                    }
+            }
+        });
+    }
+
+    /**
+     * led: ON/OFF · led_rgb: "r,g,b" · led_effect: id or name ·
+     * led_notify: {"color":"red","effect":"blink","seconds":10}, a colour name, or "off" to cancel
+     */
+    void handleLed(String key, String val) {
+        if (leds == null) return;
+        switch (key) {
+            case "led":
+                leds.set(val.equalsIgnoreCase("ON"), 0, null);
+                break;
+            case "led_rgb": {
+                int m = Leds.parseColor(val);
+                leds.set(m != 0, m, null); // HA sends the colour, then ON; black turns it off
+                break;
+            }
+            case "led_effect":
+                leds.set(true, 0, val);
+                break;
+            case "led_notify":
+                if (val.equalsIgnoreCase("off")) { leds.cancelNotify(); return; }
+                try {
+                    JSONObject o = val.startsWith("{") ? new JSONObject(val) : new JSONObject().put("color", val);
+                    leds.notify(Leds.parseColor(o.optString("color", "red")),
+                            o.optString("effect", "blink"), o.optInt("seconds", 10));
+                } catch (Exception e) { Log.w(TAG, "led_notify", e); }
+                return; // a notification does not change the saved state
+        }
+        cfg.p.edit().putBoolean("led_on", leds.isOn()).putInt("led_mask", leds.mask())
+                .putString("led_effect", leds.effect()).apply();
+        publishLeds();
+    }
+
+    private void publishLeds() {
+        if (leds == null) return;
+        pub("led/state", leds.isOn() ? "ON" : "OFF");
+        pub("led_rgb/state", Leds.toRgb(leds.mask()));
+        pub("led_effect/state", Leds.label(leds.effect(), cfg.es()));
+    }
+
+    private void publishScreen() { pub("screen/state", dimmed ? "OFF" : "ON"); }
+
+    void publishAll() {
+        publishScreen();
+        for (String k : new String[]{Cfg.TIMEOUT, Cfg.DIM, Cfg.MOTION_PCT, Cfg.MOTION_WAKE, Cfg.SHIELD_ALPHA, Cfg.BRIGHT})
+            pub(k + "/state", String.valueOf(cfg.i(k)));
+        pub("motion_enabled/state", cfg.i(Cfg.MOTION_ON) == 1 ? "ON" : "OFF");
+        pub("ble_enabled/state", cfg.i(Cfg.BLE_ON) == 1 ? "ON" : "OFF");
+        pub("motion", motionOn ? "ON" : "OFF");
+        publishLeds();
+        h.removeCallbacks(bleRate);
+        h.postDelayed(bleRate, 60_000);
+    }
+
+    private final Runnable bleRate = new Runnable() {
+        @Override public void run() {
+            pub("ble_rate", String.valueOf(api == null ? 0 : ble.perMinute()));
+            h.postDelayed(this, 60_000);
+        }
+    };
+
+    private void pub(String sub, String payload) {
+        final Mqtt m = mqtt;
+        if (m == null || !m.connected()) return;
+        final boolean retain = !sub.equals("motion_level") && !sub.equals("ble_rate");
+        sender.execute(() -> {
+            try { m.publish(base + "/" + sub, payload, retain); } catch (Exception ignored) { }
+        });
+    }
+
+    /** adb shell dumpsys activity service com.charlie.wallpanel/.PanelService */
+    @Override protected void dump(FileDescriptor fd, PrintWriter w, String[] args) {
+        w.println("version=" + BuildInfo.VERSION + " prefix=" + prefix + " lang=" + (cfg.es() ? "es" : "en"));
+        w.println("screen=" + (dimmed ? "dimmed" : "on") + " left=" + secondsLeft() + "s touches=" + touches);
+        w.println("motion=" + motionLevel + "% threshold=" + cfg.i(Cfg.MOTION_PCT) + "% max10s=" + maxLevel10s()
+                + " motionOn=" + motionOn);
+        w.println("camera=" + cameraState + " luma=" + motion.luma);
+        w.println("mqtt=" + mqttState);
+        w.println("ble=" + ble.state + " adverts/min=" + ble.perMinute() + " api=" + apiState
+                + (api != null ? " clients=" + api.clientsDescription() : ""));
+        w.println("overlay=" + Settings.canDrawOverlays(this) + " settings=" + Settings.System.canWrite(this)
+                + " watcher=" + (watcher != null) + " shield=" + (shield != null));
+        w.println(leds == null ? "leds=unavailable" : "leds=" + (leds.isOn() ? "ON" : "OFF")
+                + " rgb=" + Leds.toRgb(leds.mask()) + " effect=" + leds.effect());
+        StringBuilder sb = new StringBuilder("cfg:");
+        for (String k : Cfg.INTS) sb.append(' ').append(k).append('=').append(cfg.i(k));
+        sb.append(" mqtt_host=").append(cfg.s(Cfg.MQTT_HOST))
+                .append(" mqtt_pass=").append(cfg.s(Cfg.MQTT_PASS).isEmpty() ? "no" : "set");
+        w.println(sb);
+    }
+}
