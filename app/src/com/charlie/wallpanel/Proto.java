@@ -43,6 +43,18 @@ final class Proto {
         return this;
     }
 
+    /** fixed32, written even when zero (entity keys). */
+    Proto fixed32(int field, int v) {
+        key(field, 5);
+        b.write(v);
+        b.write(v >> 8);
+        b.write(v >> 16);
+        b.write(v >> 24);
+        return this;
+    }
+
+    Proto float32(int field, float v) { return fixed32(field, Float.floatToIntBits(v)); }
+
     /** A packed repeated varint field (proto3's default for repeated numbers). */
     Proto packed(int field, long... vals) {
         ByteArrayOutputStream p = new ByteArrayOutputStream();
@@ -51,6 +63,31 @@ final class Proto {
     }
 
     byte[] toBytes() { return b.toByteArray(); }
+
+    /** Reads one fixed32 (or float) field as raw bits; null if absent. */
+    static Integer fixed32Field(byte[] msg, int wanted) {
+        int i = 0;
+        try {
+            while (i < msg.length) {
+                long[] kv = varintAt(msg, i);
+                i = (int) kv[1];
+                int field = (int) (kv[0] >>> 3), wire = (int) (kv[0] & 7);
+                if (wire == 5) {
+                    int v = (msg[i] & 0xff) | (msg[i + 1] & 0xff) << 8 | (msg[i + 2] & 0xff) << 16 | (msg[i + 3] & 0xff) << 24;
+                    if (field == wanted) return v;
+                    i += 4;
+                } else if (wire == 0) {
+                    i = (int) varintAt(msg, i)[1];
+                } else if (wire == 2) {
+                    long[] len = varintAt(msg, i);
+                    i = (int) (len[1] + len[0]);
+                } else if (wire == 1) {
+                    i += 8;
+                } else break;
+            }
+        } catch (ArrayIndexOutOfBoundsException ignored) { }
+        return null;
+    }
 
     /** Reads one length-delimited (bytes/string) field; empty if absent. */
     static byte[] bytesField(byte[] msg, int wanted) {

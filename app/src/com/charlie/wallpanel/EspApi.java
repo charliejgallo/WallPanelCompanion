@@ -35,7 +35,8 @@ final class EspApi {
     // message types (api.proto)
     private static final int HELLO_REQ = 1, HELLO_RESP = 2, AUTH_REQ = 3, AUTH_RESP = 4, DISCONNECT_REQ = 5,
             DISCONNECT_RESP = 6, PING_REQ = 7, PING_RESP = 8, DEVICE_INFO_REQ = 9, DEVICE_INFO_RESP = 10,
-            LIST_ENTITIES_REQ = 11, LIST_ENTITIES_DONE = 19, SUBSCRIBE_BLE_ADV = 66,
+            LIST_ENTITIES_REQ = 11, LIST_ENTITIES_DONE = 19, SUBSCRIBE_STATES = 20, SUBSCRIBE_BLE_ADV = 66,
+            LIST_MEDIA_PLAYER = 63, MEDIA_PLAYER_STATE = 64, MEDIA_PLAYER_COMMAND = 65,
             UNSUBSCRIBE_BLE_ADV = 87, BLE_RAW_ADVS = 93;
     // BluetoothProxyFeature
     private static final int PASSIVE_SCAN = 1, ACTIVE_CONNECTIONS = 2, REMOTE_CACHING = 4, PAIRING = 8,
@@ -54,6 +55,12 @@ final class EspApi {
     private final byte[] psk;           // null = plaintext
     private final boolean allowPlain;   // with a key: still accept plaintext clients
     private final GattProxy gatt;       // null = passive proxy
+    private final Speaker speaker;      // null = no media player entity
+    private final String speakerName;
+    private static final int KEY_SPEAKER = 0x53504b31; // entity key ("SPK1")
+    // HA media player features: PAUSE, VOLUME_SET, VOLUME_MUTE, PLAY_MEDIA, VOLUME_STEP, STOP, PLAY,
+    // BROWSE_MEDIA, MEDIA_ANNOUNCE
+    private static final int SPEAKER_FEATURES = 1 | 4 | 8 | 512 | 1024 | 4096 | 16384 | 131072 | 1048576;
     private final Listener l;
     private final List<Client> clients = new CopyOnWriteArrayList<>();
     private final SecureRandom rnd = new SecureRandom();
@@ -62,10 +69,12 @@ final class EspApi {
     private NsdManager.RegistrationListener nsdReg;
 
     EspApi(Context ctx, int port, String name, String friendly, String mac, String btMac, String model,
-           byte[] psk, boolean allowPlain, boolean active, Listener l) {
+           byte[] psk, boolean allowPlain, boolean active, Speaker speaker, String speakerName, Listener l) {
         this.ctx = ctx; this.port = port; this.name = name; this.friendly = friendly;
         this.mac = mac; this.btMac = btMac; this.model = model; this.l = l;
         this.psk = psk;
+        this.speaker = speaker;
+        this.speakerName = speakerName;
         this.allowPlain = psk == null || allowPlain;
         this.gatt = active ? new GattProxy(ctx, (to, type, payload) -> ((Client) to).send(type, payload)) : null;
     }
@@ -107,6 +116,20 @@ final class EspApi {
         int f = PASSIVE_SCAN | RAW_ADVERTISEMENTS;
         if (gatt != null) f |= ACTIVE_CONNECTIONS | REMOTE_CACHING | PAIRING | CACHE_CLEARING;
         return f;
+    }
+
+    /** The speaker's state, to every client that subscribed to states. */
+    void pushSpeakerState() {
+        if (speaker == null) return;
+        byte[] p = speakerState();
+        for (Client c : clients) if (c.statesSubscribed) c.send(MEDIA_PLAYER_STATE, p);
+    }
+
+    private byte[] speakerState() {
+        // an announcement is reported as playing, as ESPHome does (Home Assistant has no "announcing")
+        int st = speaker.state() == Speaker.ANNOUNCING ? Speaker.PLAYING : speaker.state();
+        return new Proto().fixed32(1, KEY_SPEAKER).uint(2, st).float32(3, speaker.volume())
+                .bool(4, speaker.muted()).toBytes();
     }
 
     /** Sends a batch of encoded BluetoothLERawAdvertisement messages to every subscribed client. */
@@ -176,7 +199,7 @@ final class EspApi {
         OutputStream out;
         InputStream in;
         Noise.CipherState rx, noise; // noise != null: encrypted connection (noise = our sending cipher)
-        volatile boolean bleSubscribed, ready;
+        volatile boolean bleSubscribed, ready, statesSubscribed;
 
         Client(Socket s) {
             this.s = s;
@@ -323,8 +346,37 @@ final class EspApi {
                             .uint(15, features()).str(18, btMac).toBytes());
                     return true;
                 case LIST_ENTITIES_REQ:
+                    if (speaker != null) {
+                        // HA converts what it plays to these (its ffmpeg proxy): MP3, which Android plays
+                        byte[] def = new Proto().str(1, "mp3").uint(2, 48000).uint(3, 2).toBytes();
+                        byte[] ann = new Proto().str(1, "mp3").uint(2, 22050).uint(3, 1).uint(4, 1).toBytes();
+                        send(LIST_MEDIA_PLAYER, new Proto().str(1, "speaker").fixed32(2, KEY_SPEAKER)
+                                .bytes(3, speakerName.getBytes(StandardCharsets.UTF_8)).str(5, "mdi:speaker")
+                                .bytes(9, def).bytes(9, ann).uint(11, SPEAKER_FEATURES).toBytes());
+                    }
                     send(LIST_ENTITIES_DONE, new byte[0]);
                     return true;
+                case SUBSCRIBE_STATES:
+                    statesSubscribed = true;
+                    if (speaker != null) send(MEDIA_PLAYER_STATE, speakerState());
+                    return true;
+                case MEDIA_PLAYER_COMMAND: {
+                    if (speaker == null) return true;
+                    Integer key = Proto.fixed32Field(msg, 1);
+                    if (key == null || key != KEY_SPEAKER) return true;
+                    if (Proto.field(msg, 4, 0) != 0) {
+                        Integer v = Proto.fixed32Field(msg, 5);
+                        speaker.setVolume(v == null ? 0 : Float.intBitsToFloat(v));
+                    }
+                    if (Proto.field(msg, 6, 0) != 0) {
+                        String url = new String(Proto.bytesField(msg, 7), StandardCharsets.UTF_8);
+                        Log.i(PanelService.TAG, "media player: " + url);
+                        speaker.play(url, Proto.field(msg, 9, 0) != 0);
+                    } else if (Proto.field(msg, 2, 0) != 0) {
+                        speaker.command((int) Proto.field(msg, 3, 0));
+                    }
+                    return true;
+                }
                 case PING_REQ:
                     send(PING_RESP, new byte[0]);
                     return true;

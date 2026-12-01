@@ -18,6 +18,11 @@ launcher; this app runs beside it and does the things the panel itself does badl
   thermometers, plant sensors, presence. With active connections on, Home Assistant also connects
   to devices through it (locks, meters, anything that needs GATT), and the API can be encrypted
   with ESPHome's own Noise key.
+- **The speaker in Home Assistant**: a media player for `tts.speak`, chimes and announcements,
+  and a *Say* entity that speaks with the panel's own voice.
+- **It looks after itself**: temperature, memory, storage and load as sensors, and a watchdog that
+  brings the dashboard back if the Companion app closes or another app is left open. Home
+  Assistant can open any view on it (a doorbell showing the door camera).
 - **Everything is set from Home Assistant**, over MQTT discovery: the screen as a light (on/dim,
   brightness), *motion nearby*, the motion level for tuning, the time before dimming, the dimmed
   brightness, the camera and proxy switches.

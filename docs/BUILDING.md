@@ -52,7 +52,8 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |
 | `id_prefix` | `wallpanel` | first part of the MQTT topics and unique ids |
 
-And commands: `--es cmd dim`, `--es cmd wake`, `--es cmd gen_api_key`, `--es led ON`, `--es led_rgb 255,0,0`,
+And commands: `--es cmd dim`, `--es cmd wake`, `--es cmd gen_api_key`, `--es say "text"`,
+`--es navigate /history`, `--es go_home 1`, `--es led ON`, `--es led_rgb 255,0,0`,
 `--es led_effect blink`, `--es led_notify '{"color":"green","seconds":5}'`.
 
 ## Status
@@ -81,6 +82,8 @@ ble=scanning adverts/min=1046 api=streaming to 192.168.1.10
 | `Mqtt` | A minimal MQTT 3.1.1 client (QoS 0, retain, last will). |
 | `EspApi`, `Proto` | ESPHome native API: plaintext and Noise framing, hello, device info, advertisements. |
 | `Noise`, `X25519` | The Noise NNpsk0 handshake and ChaCha20-Poly1305; X25519 in plain Java (Android 11 has none for apps), checked against RFC 7748 and the JDK. |
+| `Speaker` | The media player (MediaPlayer, audio focus, announcements) and the panel's TTS. |
+| `Health` | Temperature, memory, storage, load, boot time, the app in front. |
 | `GattProxy` | Active connections: connect, services, read, write, notify, descriptors, pairing, cache. |
 | `BleScanner` | Android's LE scanner, raw advertisements batched every 100 ms. |
 | `MainActivity` | Status and settings, in English or Spanish. |

@@ -24,10 +24,68 @@ MQTT with:
 | **Camera detection**, **Bluetooth proxy**, **Back to dashboard when dimming** (switches, config) | |
 | **Time to dim**, **On after motion** (seconds), **Dimmed brightness** (0-255), **Motion threshold** (%), **Extra darkening** (numbers, config) | |
 | **BLE advertisements** (sensor, diagnostic) | Advertisements heard in the last minute. |
+| **SoC temperature**, **Free RAM**, **Free storage**, **CPU load**, **Up since** (sensors, diagnostic) | The panel's health, every minute. |
+| **Dashboard in front** (binary sensor, diagnostic) | Whether the dashboard app is the one on screen. |
+| **Back to dashboard** (button) | Wakes the screen and opens the default dashboard. |
+| **Open view** (text) | A dashboard path (`/lovelace/cameras`, `/history`...): wakes the screen and opens it. |
+| **Say** (notify) | The panel says the message with its own text-to-speech. |
+| **Bluetooth connections at once** (number, config) | See *Active connections*. |
 
 Entity names follow the panel's language, English or Spanish (`lang` forces one). Topics are
 `wallpanel/<android id>/...`; the panel publishes `online` on `wallpanel/<id>/status` and the
 broker publishes `offline` when it goes away.
+
+## Health and the watchdog
+
+Every minute the panel reports its SoC temperature, free RAM and storage, CPU load, when it
+booted, and whether the dashboard is in front (from Android's usage events: `tools/install.sh`
+grants the permission). An alert on *Free storage* catches the orphaned-Chrome-libraries problem
+of [TUNING.md](TUNING.md) before it slows the panel down.
+
+The watchdog keeps the dashboard in front: every 30 s, when the screen is dimmed or nobody touched
+it for two minutes, and another app is in front (the Companion app closed or crashed, someone left
+Settings open), it brings the dashboard back. It is part of *Back to dashboard when dimming*.
+
+## Opening a view
+
+*Open view* takes a dashboard path and opens it with the Companion app's deep link
+(`homeassistant://navigate/<path>`), waking the screen. For a doorbell:
+
+```yaml
+- action: text.set_value
+  target: { entity_id: text.wall_panel_open_view }
+  data: { value: /lovelace/door }
+```
+
+The Companion app reloads the page, so it takes a few seconds. The screen dims again after the
+usual time, and *Back to dashboard* (or the next dimming) goes back to the default dashboard.
+
+## The speaker
+
+The panel's speaker is a **media player** in Home Assistant, through the ESPHome API (it is an
+entity of the ESPHome device, *Speaker*): play a URL or a media source, announcements, volume,
+mute, pause, stop. It declares MP3 as its format, so Home Assistant converts what it sends (its
+ffmpeg proxy) to something Android plays. An announcement pauses what is playing and resumes it.
+
+```yaml
+- action: tts.speak
+  target: { entity_id: tts.home_assistant_cloud }      # or Piper, Google Translate...
+  data:
+    media_player_entity_id: media_player.wall_panel_speaker
+    message: "Someone is at the door"
+```
+
+**Say** (an MQTT notify entity) uses the panel's own text-to-speech instead (Google TTS on the
+test panel, with Spanish and English voices), so it works even when Home Assistant's TTS does not:
+
+```yaml
+- action: notify.send_message
+  target: { entity_id: notify.wall_panel_say }
+  data: { message: "The gate is open" }
+```
+
+The MQTT payload can also be `{"text": "...", "lang": "es-AR"}`. Together with an LED notification
+(above), a doorbell can light the strips, speak, and open the door camera's view at once.
 
 ## Tuning the camera
 

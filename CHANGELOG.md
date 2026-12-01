@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-01
+
+- **Speaker**: a media player in Home Assistant through the ESPHome API (URLs and media sources,
+  announcements that pause and resume what plays, volume, mute, pause, stop; MP3 through Home
+  Assistant's ffmpeg proxy), and a *Say* notify entity that speaks with the panel's own TTS.
+- **Health**: SoC temperature, free RAM, free storage, CPU load, boot time and *Dashboard in front*.
+- **Watchdog**: brings the dashboard back when it is not in front while dimmed or untouched for two
+  minutes.
+- **Open view** (text) and **Back to dashboard** (button): the Companion app's deep link, waking
+  the screen.
+
 ## 0.4.3 — 2026-12-01
 
 - The number of GATT connections at once is a setting (`ble_max_connections`, 1 to 7, default 3)

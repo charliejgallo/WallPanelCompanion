@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
  * - LED strips, MQTT discovery for Home Assistant, and the ESPHome Bluetooth proxy.
  */
 public class PanelService extends Service implements MotionDetector.Listener, Mqtt.Listener,
-        BleScanner.Sink, EspApi.Listener {
+        BleScanner.Sink, EspApi.Listener, Speaker.Listener {
     static final String TAG = "WallPanel";
     static volatile PanelService instance;
 
@@ -57,6 +57,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     private Leds leds;
     private BleScanner ble;
     private EspApi api;
+    private Speaker speaker;
+    private Health health;
+    private long lastTouchAt, lastWatch;
     private String base, devId, prefix;
     private int lastBrightness = -1;
     private final ExecutorService sender = Executors.newSingleThreadExecutor();
@@ -97,6 +100,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         }
         motion = new MotionDetector(this, this);
         ble = new BleScanner(this, this);
+        speaker = new Speaker(this, this);
+        health = new Health(this);
+        lastTouchAt = SystemClock.uptimeMillis();
         applyConfig();
         wake(cfg.i(Cfg.TIMEOUT));
         h.post(tick);
@@ -112,6 +118,11 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if ("dim".equals(cmd)) dim();
         if ("wake".equals(cmd)) wake(cfg.i(Cfg.TIMEOUT));
         if ("gen_api_key".equals(cmd)) newApiKey();
+        // the same as the MQTT commands, for adb and for panels without MQTT
+        for (String k : new String[]{"say", "navigate", "go_home"}) {
+            String v = intent.getStringExtra(k);
+            if (v != null) onMqttMessage(base + "/" + k + "/set", v);
+        }
         for (String k : new String[]{"led", "led_rgb", "led_effect", "led_notify"}) {
             String v = intent.getStringExtra(k);
             if (v != null) handleLed(k, v);
@@ -127,6 +138,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (api != null) api.stop();
         if (mqtt != null) mqtt.stop();
         if (leds != null) leds.shutdown();
+        speaker.shutdown();
         removeShield();
         try { if (watcher != null) wm.removeView(watcher); } catch (Exception ignored) { }
         setBrightness(cfg.i(Cfg.BRIGHT));
@@ -156,6 +168,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             long now = SystemClock.uptimeMillis();
             if (!dimmed && now >= deadline) dim();
             if (motionOn && now >= motionOffAt) { motionOn = false; pub("motion", "OFF"); }
+            if (now - lastWatch > 30_000) { lastWatch = now; watchdog(now); }
             h.postDelayed(this, 250);
         }
     };
@@ -201,8 +214,38 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         publishScreen();
     }
 
+    /**
+     * The dashboard should be in front: when the panel is dimmed, or nobody touched it for two
+     * minutes, and something else is in front (Home Assistant closed or crashed, another app left
+     * open), bring the dashboard back.
+     */
+    private void watchdog(long now) {
+        if (cfg.i(Cfg.RETURN_HOME) != 1) return;
+        String fg = health.foreground();
+        if (fg.isEmpty() || fg.equals(cfg.s(Cfg.HOME_PKG))) return;
+        if (dimmed || now - lastTouchAt > 120_000) {
+            Log.i(TAG, "watchdog: " + fg + " in front, back to the dashboard");
+            returnHome();
+        }
+    }
+
+    /** Opens a view of the dashboard (Home Assistant's deep link) and wakes the screen. */
+    private void openPath(String path) {
+        String p = path.trim();
+        while (p.startsWith("/")) p = p.substring(1);
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("homeassistant://navigate/" + p))
+                    .setPackage(cfg.s(Cfg.HOME_PKG)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            Log.i(TAG, "navigate: /" + p);
+        } catch (Exception e) { Log.w(TAG, "navigate", e); }
+        deadline = 0;
+        wake(cfg.i(Cfg.TIMEOUT));
+    }
+
     private void onTouchAnywhere() {
         touches++;
+        lastTouchAt = SystemClock.uptimeMillis();
         deadline = SystemClock.uptimeMillis() + cfg.i(Cfg.TIMEOUT) * 1000L; // a touch restarts the full time
         if (dimmed) wake(cfg.i(Cfg.TIMEOUT));
     }
@@ -349,7 +392,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             String mac = fakeMac(0), name = hostname(cfg.s(Cfg.NAME));
             api = new EspApi(this, cfg.i(Cfg.API_PORT), name, cfg.s(Cfg.NAME), mac, fakeMac(1),
                     Build.HARDWARE + " Android " + Build.VERSION.RELEASE, psk, cfg.i(Cfg.API_PLAIN) == 1,
-                    cfg.i(Cfg.BLE_ACTIVE) == 1, this);
+                    cfg.i(Cfg.BLE_ACTIVE) == 1, speaker, cfg.tr("Speaker", "Parlante"), this);
             apiKeyState = state;
             api.start();
         }
@@ -371,6 +414,11 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     @Override public void onApiState(String s) { apiState = s; Log.i(TAG, "esphome api: " + s); }
+
+    @Override public void onSpeakerState() {
+        EspApi a = api;
+        if (a != null) a.pushSpeakerState();
+    }
 
     /**
      * A stable, locally administered MAC derived from ANDROID_ID: Home Assistant keys ESPHome
@@ -470,6 +518,29 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("cmd_t", base + "/ble_active/set").put("stat_t", base + "/ble_active/state")
                     .put("ent_cat", "config").toString(), true);
 
+            // the panel's health
+            m.publish(p + "sensor/" + uid("soc_temp") + "/config", entity(dev, "soc_temp", cfg.tr("SoC temperature", "Temperatura del SoC"), null)
+                    .put("stat_t", base + "/soc_temp").put("unit_of_meas", "°C").put("dev_cla", "temperature")
+                    .put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "sensor/" + uid("ram_free") + "/config", entity(dev, "ram_free", cfg.tr("Free RAM", "RAM libre"), "mdi:memory")
+                    .put("stat_t", base + "/ram_free").put("unit_of_meas", "MB").put("stat_cla", "measurement")
+                    .put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "sensor/" + uid("storage_free") + "/config", entity(dev, "storage_free", cfg.tr("Free storage", "Almacenamiento libre"), "mdi:harddisk")
+                    .put("stat_t", base + "/storage_free").put("unit_of_meas", "%").put("stat_cla", "measurement")
+                    .put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "sensor/" + uid("load") + "/config", entity(dev, "load", cfg.tr("CPU load", "Carga de CPU"), "mdi:chip")
+                    .put("stat_t", base + "/load").put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "sensor/" + uid("boot") + "/config", entity(dev, "boot", cfg.tr("Up since", "Encendida desde"), "mdi:restart")
+                    .put("stat_t", base + "/boot").put("dev_cla", "timestamp").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "binary_sensor/" + uid("dashboard") + "/config", entity(dev, "dashboard", cfg.tr("Dashboard in front", "Dashboard al frente"), "mdi:view-dashboard")
+                    .put("stat_t", base + "/dashboard").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "button/" + uid("go_home") + "/config", entity(dev, "go_home", cfg.tr("Back to dashboard", "Volver al dashboard"), "mdi:home-import-outline")
+                    .put("cmd_t", base + "/go_home/set").toString(), true);
+            m.publish(p + "text/" + uid("navigate") + "/config", entity(dev, "navigate", cfg.tr("Open view", "Abrir vista"), "mdi:link-variant")
+                    .put("cmd_t", base + "/navigate/set").put("max", 255).toString(), true);
+            m.publish(p + "notify/" + uid("say") + "/config", entity(dev, "say", cfg.tr("Say", "Decir"), "mdi:account-voice")
+                    .put("cmd_t", base + "/say/set").toString(), true);
+
             m.publish(p + "sensor/" + uid("ble_rate") + "/config", entity(dev, "ble_rate", cfg.tr("BLE advertisements", "Anuncios BLE"), "mdi:bluetooth-audio")
                     .put("stat_t", base + "/ble_rate").put("unit_of_meas", "/min")
                     .put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
@@ -520,6 +591,21 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         final String key = topic.substring(base.length() + 1, topic.length() - 4);
         final String val = payload.trim();
         if (key.startsWith("led")) { h.post(() -> handleLed(key, val)); return; }
+        if (key.equals("say")) { // text, or {"text": "...", "lang": "es-AR"}
+            String text = val, lang = cfg.es() ? "es" : "en";
+            if (val.startsWith("{")) {
+                try {
+                    JSONObject o = new JSONObject(val);
+                    text = o.optString("text", "");
+                    lang = o.optString("lang", lang);
+                } catch (Exception ignored) { }
+            }
+            if (!text.isEmpty()) speaker.say(text, lang);
+            return;
+        }
+        // the default dashboard: Home Assistant's deep link with no path (it reloads the page)
+        if (key.equals("go_home")) { h.post(() -> openPath("")); return; }
+        if (key.equals("navigate")) { h.post(() -> openPath(val)); return; }
         h.post(() -> {
             switch (key) {
                 case "screen":
@@ -595,6 +681,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
         pub("motion", motionOn ? "ON" : "OFF");
         publishLeds();
+        h.post(this::publishHealth);
         h.removeCallbacks(bleRate);
         h.postDelayed(bleRate, 60_000);
     }
@@ -602,14 +689,26 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     private final Runnable bleRate = new Runnable() {
         @Override public void run() {
             pub("ble_rate", String.valueOf(api == null ? 0 : ble.perMinute()));
+            publishHealth();
             h.postDelayed(this, 60_000);
         }
     };
 
+    private void publishHealth() {
+        float t = health.socTemp(), ld = health.load();
+        if (!Float.isNaN(t)) pub("soc_temp", String.format(java.util.Locale.US, "%.1f", t));
+        if (!Float.isNaN(ld)) pub("load", String.format(java.util.Locale.US, "%.2f", ld));
+        pub("ram_free", String.valueOf(health.ramAvailableMb()));
+        pub("storage_free", String.valueOf(health.storageFreePct()));
+        pub("boot", java.time.Instant.ofEpochSecond(health.bootEpoch()).toString());
+        String fg = health.foreground();
+        if (!fg.isEmpty()) pub("dashboard", fg.equals(cfg.s(Cfg.HOME_PKG)) ? "ON" : "OFF");
+    }
+
     private void pub(String sub, String payload) {
         final Mqtt m = mqtt;
         if (m == null || !m.connected()) return;
-        final boolean retain = !sub.equals("motion_level") && !sub.equals("ble_rate");
+        final boolean retain = !sub.equals("motion_level") && !sub.equals("ble_rate") && !sub.equals("load");
         sender.execute(() -> {
             try { m.publish(base + "/" + sub, payload, retain); } catch (Exception ignored) { }
         });
@@ -628,6 +727,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         w.println("ble_active=" + cfg.i(Cfg.BLE_ACTIVE) + " max=" + cfg.i(Cfg.BLE_MAX) + " gatt=" + (api != null ? api.gattDescription() : "off")
                 + " encryption=" + (api != null && api.encrypted() ? "noise" + (cfg.i(Cfg.API_PLAIN) == 1 ? "+plaintext" : "") : "off"));
         if (!cfg.s(Cfg.API_KEY).isEmpty()) w.println("api_key=" + cfg.s(Cfg.API_KEY));
+        w.println("health: soc=" + health.socTemp() + "C load=" + health.load() + " ram=" + health.ramAvailableMb()
+                + "MB storage=" + health.storageFreePct() + "% front=" + health.foreground()
+                + " speaker=" + speaker.state() + " vol=" + speaker.volume());
         w.println("overlay=" + Settings.canDrawOverlays(this) + " settings=" + Settings.System.canWrite(this)
                 + " watcher=" + (watcher != null) + " shield=" + (shield != null));
         w.println(leds == null ? "leds=unavailable" : "leds=" + (leds.isOn() ? "ON" : "OFF")
