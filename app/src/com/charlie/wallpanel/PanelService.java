@@ -146,6 +146,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         speaker.shutdown();
         removeShield();
         try { if (watcher != null) wm.removeView(watcher); } catch (Exception ignored) { }
+        backlight(true);
         setBrightness(cfg.i(Cfg.BRIGHT));
         super.onDestroy();
     }
@@ -161,7 +162,11 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (cfg.i(Cfg.MOTION_ON) == 1 || encoder != null) motion.start(); else motion.stop();
         applyRtsp();
         setBrightness(dimmed ? cfg.i(Cfg.DIM) : cfg.i(Cfg.BRIGHT));
-        if (shield != null) shield.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
+        if (shield != null && !backlightOff) shield.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
+        if (dimmed) {
+            if (!"off".equals(cfg.s(Cfg.DIM_MODE)) && backlightOff) { backlight(true); backlightOff = false; }
+            applyDimMode();
+        }
         applyBle();
         restartMqtt();
         publishAll();
@@ -185,8 +190,37 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         ignoreMotionUntil = SystemClock.uptimeMillis() + 2500; // the screen's own light changes the picture
         setBrightness(cfg.i(Cfg.DIM));
         addShield();
+        applyDimMode();
         publishScreen();
         if (cfg.i(Cfg.RETURN_HOME) == 1) returnHome();
+    }
+
+    private static final String BL_POWER = "/sys/class/backlight/backlight/bl_power";
+    private boolean backlightOff;
+
+    /**
+     * With "off", the backlight goes off (the LCD's backlight is what wears, and it saves power).
+     * Android stays awake, so a touch still reaches the shield and wakes the panel; and the
+     * camera keeps watching. Where the backlight cannot be switched, the shield turns opaque black.
+     */
+    private void applyDimMode() {
+        if (!dimmed) return;
+        boolean off = "off".equals(cfg.s(Cfg.DIM_MODE));
+        if (off == backlightOff) return;
+        boolean ok = backlight(!off);
+        backlightOff = off;
+        if (shield != null)
+            shield.setBackgroundColor(off && !ok ? Color.BLACK : Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
+    }
+
+    /** FB_BLANK on the backlight: 0 = on, 4 = powered down. False if it cannot be written. */
+    private boolean backlight(boolean on) {
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(BL_POWER)) {
+            f.write(on ? '0' : '4');
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
@@ -215,6 +249,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (!dimmed && watcher != null && lastBrightness == cfg.i(Cfg.BRIGHT)) return;
         dimmed = false;
         ignoreMotionUntil = now + 2500;
+        if (backlightOff) { backlight(true); backlightOff = false; }
         setBrightness(cfg.i(Cfg.BRIGHT));
         removeShield();
         publishScreen();
@@ -593,6 +628,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("cmd_t", base + "/ble_active/set").put("stat_t", base + "/ble_active/state")
                     .put("ent_cat", "config").toString(), true);
 
+            m.publish(p + "select/" + uid("dim_mode") + "/config", entity(dev, "dim_mode", cfg.tr("With nobody around", "Cuando no hay nadie"), "mdi:monitor-shimmer")
+                    .put("cmd_t", base + "/dim_mode/set").put("stat_t", base + "/dim_mode/state")
+                    .put("options", new JSONArray().put(dimLabel("dim")).put(dimLabel("off")))
+                    .put("ent_cat", "config").toString(), true);
             m.publish(p + "switch/" + uid("rtsp") + "/config", entity(dev, "rtsp", cfg.tr("RTSP camera", "Cámara RTSP"), "mdi:cctv")
                     .put("cmd_t", base + "/rtsp_enabled/set").put("stat_t", base + "/rtsp_enabled/state")
                     .put("ent_cat", "config").toString(), true);
@@ -688,6 +727,13 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (key.equals("navigate")) { h.post(() -> openPath(val)); return; }
         h.post(() -> {
             switch (key) {
+                case "dim_mode": {
+                    String v = val.equalsIgnoreCase("off") || val.equals(dimLabel("off"))
+                            || val.equalsIgnoreCase("Turn the screen off") || val.equalsIgnoreCase("Apagar pantalla") ? "off" : "dim";
+                    cfg.setS(Cfg.DIM_MODE, v);
+                    applyConfig();
+                    break;
+                }
                 case "screen":
                     deadline = 0;
                     if (val.equalsIgnoreCase("OFF")) dim(); else wake(cfg.i(Cfg.TIMEOUT));
@@ -761,6 +807,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("return_home/state", cfg.i(Cfg.RETURN_HOME) == 1 ? "ON" : "OFF");
         pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
         pub("rtsp_enabled/state", cfg.i(Cfg.RTSP_ON) == 1 ? "ON" : "OFF");
+        pub("dim_mode/state", dimLabel(cfg.s(Cfg.DIM_MODE)));
         pub("motion", motionOn ? "ON" : "OFF");
         publishLeds();
         h.post(this::publishHealth);
@@ -775,6 +822,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             h.postDelayed(this, 60_000);
         }
     };
+
+    private String dimLabel(String mode) {
+        return "off".equals(mode) ? cfg.tr("Turn the screen off", "Apagar pantalla") : cfg.tr("Dim", "Atenuar");
+    }
 
     private void publishHealth() {
         float t = health.socTemp(), ld = health.load();
@@ -799,6 +850,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     /** adb shell dumpsys activity service com.charlie.wallpanel/.PanelService */
     @Override protected void dump(FileDescriptor fd, PrintWriter w, String[] args) {
         w.println("version=" + BuildInfo.VERSION + " prefix=" + prefix + " lang=" + (cfg.es() ? "es" : "en"));
+        w.println("dim_mode=" + cfg.s(Cfg.DIM_MODE) + " backlight=" + (backlightOff ? "off" : "on"));
         w.println("screen=" + (dimmed ? "dimmed" : "on") + " left=" + secondsLeft() + "s touches=" + touches);
         w.println("motion=" + motionLevel + "% threshold=" + cfg.i(Cfg.MOTION_PCT) + "% max10s=" + maxLevel10s()
                 + " motionOn=" + motionOn);

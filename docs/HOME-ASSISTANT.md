@@ -18,6 +18,7 @@ MQTT with:
 | Entity | |
 |---|---|
 | **Screen** (light) | On = awake, off = dimmed. Its brightness is the awake brightness. |
+| **With nobody around** (select, config) | *Dim*, or *Turn the screen off* (the backlight goes off; a touch or motion still wakes it). |
 | **Motion nearby** (binary sensor) | Someone in front of the camera; on for 5 s after the last motion. |
 | **Motion level** (sensor, diagnostic) | % of the picture that changed, four times a second. For tuning. |
 | **LED strips** (light) | The side strips: colour and effect. |
@@ -35,6 +36,20 @@ MQTT with:
 Entity names follow the panel's language, English or Spanish (`lang` forces one). Topics are
 `wallpanel/<android id>/...`; the panel publishes `online` on `wallpanel/<id>/status` and the
 broker publishes `offline` when it goes away.
+
+## Dim or off
+
+Android's lowest brightness on this panel is 3.5 % (10 of 255 at the driver), so a "dimmed" panel
+still glows. *With nobody around* = *Turn the screen off* switches the backlight off instead
+(`/sys/class/backlight/backlight/bl_power`, which this firmware leaves writable), while Android
+stays awake: the dashboard keeps running, the camera keeps watching, and a touch still reaches the
+wake shield and turns it back on. (Putting Android itself to sleep would not do: on this panel a
+touch does not wake a sleeping screen.)
+
+An LCD does not burn in like an OLED, but a static picture day and night can leave faint image
+retention, and the LED backlight is what wears; with the backlight off most of the day, both go
+away, and the panel draws less from the PoE switch. Where the backlight cannot be switched, the
+panel falls back to its lowest brightness under an opaque black layer.
 
 ## Health and the watchdog
 

@@ -39,12 +39,13 @@ final class Cfg {
     static final String NAME = "device_name";
     static final String HOME_PKG = "home_package";      // the dashboard app
     static final String CAMERA_SIZE = "camera_size";   // "WxH" (falls back to the smallest)
+    static final String DIM_MODE = "dim_mode";         // "dim" or "off": what the panel does with nobody around
     static final String LANG = "lang";                  // "", "en" or "es" ("" = the tablet's language)
     static final String ID_PREFIX = "id_prefix";        // MQTT topics and unique ids
 
     static final String[] INTS = {TIMEOUT, BRIGHT, DIM, SHIELD_ALPHA, MOTION_ON, MOTION_PCT,
             MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS};
-    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE};
+    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE, DIM_MODE};
 
     static int def(String k) {
         switch (k) {
@@ -114,6 +115,7 @@ final class Cfg {
             case CAMERA_SIZE: return "320x240";
             case HOME_PKG: return "io.homeassistant.companion.android";
             case RTSP_USER: return "panel";
+            case DIM_MODE: return "dim";
             case RTSP_SIZE: return "1600x1200"; // the sensor's whole field of view // the smallest size this HAL scales without errors
         }
         return v;

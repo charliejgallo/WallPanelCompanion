@@ -1,5 +1,5 @@
 package com.charlie.wallpanel;
 
 final class BuildInfo {
-    static final String VERSION = "0.6.0";
+    static final String VERSION = "0.6.1";
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 — 2026-12-01
+
+- **Turn the screen off** instead of dimming (*With nobody around*, a select in Home Assistant;
+  `dim_mode`): the backlight goes off while Android stays awake, so a touch or motion still wakes
+  the panel. Spares the LCD's backlight and the PoE budget.
+
 ## 0.6.0 — 2026-12-01
 
 - **RTSP camera** for Frigate or any NVR: the front camera as H.264 from the SoC's hardware

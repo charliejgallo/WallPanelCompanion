@@ -64,6 +64,15 @@ public class MainActivity extends Activity {
         intField(col, Cfg.BRIGHT, cfg.tr("Brightness when on (1-255)", "Brillo encendida (1-255)"));
         intField(col, Cfg.DIM, cfg.tr("Brightness when dimmed (0-255)", "Brillo atenuada (0-255)"));
         intField(col, Cfg.SHIELD_ALPHA, cfg.tr("Extra darkening when dimmed (0-230)", "Oscurecimiento extra atenuada (0-230)"));
+        CheckBox off = new CheckBox(this);
+        off.setText(cfg.tr("Turn the screen off instead of dimming", "Apagar la pantalla en vez de atenuar"));
+        off.setChecked("off".equals(cfg.s(Cfg.DIM_MODE)));
+        off.setOnCheckedChangeListener((btn, on) -> {
+            cfg.setS(Cfg.DIM_MODE, on ? "off" : "dim");
+            PanelService s = PanelService.instance;
+            if (s != null) s.applyConfig();
+        });
+        col.addView(off);
         check(col, Cfg.KEEP_ON, cfg.tr("Never let Android turn the screen off", "Que Android nunca apague la pantalla"));
         check(col, Cfg.RETURN_HOME, cfg.tr("Back to the dashboard when dimming", "Volver al dashboard al atenuar"));
 
