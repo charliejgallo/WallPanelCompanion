@@ -30,6 +30,7 @@ MQTT with:
 | **Open view** (text) | A dashboard path (`/lovelace/cameras`, `/history`...): wakes the screen and opens it. |
 | **Say** (notify) | The panel says the message with its own text-to-speech. |
 | **Bluetooth connections at once** (number, config) | See *Active connections*. |
+| **RTSP camera** (switch, config), **RTSP clients** (sensor, diagnostic) | See *The camera for Frigate*. |
 
 Entity names follow the panel's language, English or Spanish (`lang` forces one). Topics are
 `wallpanel/<android id>/...`; the panel publishes `online` on `wallpanel/<id>/status` and the
@@ -86,6 +87,59 @@ test panel, with Spanish and English voices), so it works even when Home Assista
 
 The MQTT payload can also be `{"text": "...", "lang": "es-AR"}`. Together with an LED notification
 (above), a doorbell can light the strips, speak, and open the door camera's view at once.
+
+## The camera for Frigate (RTSP)
+
+With **RTSP camera** on (a switch in the MQTT device, or `rtsp_enabled`), the panel serves its
+front camera as H.264 over RTSP, for Frigate or any NVR:
+
+```
+rtsp://panel:<password>@<panel IP>:8554/camera
+```
+
+The password is generated when RTSP is first switched on (`rtsp_pass` sets your own); it is in the
+app's settings screen and in `adb shell dumpsys activity service com.charlie.wallpanel/.PanelService`.
+Authentication is Digest, so the password does not travel in the clear; the video itself is not
+encrypted, as with any RTSP camera.
+
+In Frigate (through its go2rtc, so Frigate and Home Assistant share one connection to the panel):
+
+```yaml
+go2rtc:
+  streams:
+    wall_panel: rtsp://panel:<password>@<panel IP>:8554/camera
+
+cameras:
+  wall_panel:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/wall_panel
+          input_args: preset-rtsp-restream
+          roles: [detect, record]
+    detect:
+      width: 1600
+      height: 1200
+      fps: 5
+```
+
+How it works: the camera draws straight into the SoC's hardware H.264 encoder (MediaCodec,
+`OMX.rk.video_encoder.avc`), next to the small stream the presence detection reads, which keeps
+working. The encoder runs only while a client is watching and stops ten seconds after the last
+one leaves. RTP goes over the RTSP connection (interleaved TCP; a client asking for UDP is told to
+use TCP), and a client that falls behind skips to the next keyframe instead of slowing the others.
+
+On the test panel (GC2145 sensor), measured with ffmpeg:
+
+| `rtsp_size` | Frames | CPU (camera + codec + app) | Notes |
+|---|---|---|---|
+| **1600x1200** (default) | ~8 fps | 32 % of a core | the sensor's whole field of view |
+| 1280x720 | ~8 fps | 34 % | cropped to 16:9 |
+| 640x480 | ~16 fps | 47 % | the sensor's binned mode |
+
+Above 640x480 the sensor runs at its full-resolution rate, about 8 fps: plenty for Frigate, which
+detects at 5. Sixty seconds at 1600x1200 and 2 Mbit/s: 491 frames, none dropped. The camera HAL
+scales through Rockchip's RGA, which logs errors at these sizes and falls back to the CPU; that is
+most of the CPU above. `rtsp_kbps` and `rtsp_fps` tune the encoder.
 
 ## Tuning the camera
 

@@ -21,6 +21,13 @@ final class Cfg {
     static final String BLE_ON = "ble_enabled";         // 0/1: ESPHome Bluetooth proxy
     static final String BLE_ACTIVE = "ble_active";      // 0/1: also GATT connections (active proxy)
     static final String BLE_MAX = "ble_max_connections"; // GATT connections at once (1..7)
+    static final String RTSP_ON = "rtsp_enabled";       // 0/1: H.264 over RTSP (Frigate)
+    static final String RTSP_PORT = "rtsp_port";
+    static final String RTSP_KBPS = "rtsp_kbps";
+    static final String RTSP_FPS = "rtsp_fps";
+    static final String RTSP_USER = "rtsp_user";
+    static final String RTSP_PASS = "rtsp_pass";        // empty when enabling: one is generated
+    static final String RTSP_SIZE = "rtsp_size";        // "WxH"
     static final String API_PLAIN = "api_plaintext";    // 0/1: with a key, still accept plaintext clients
     static final String API_KEY = "api_key";            // base64 32-byte Noise key; "" = no encryption
     static final String API_PORT = "api_port";          // ESPHome native API port
@@ -36,8 +43,8 @@ final class Cfg {
     static final String ID_PREFIX = "id_prefix";        // MQTT topics and unique ids
 
     static final String[] INTS = {TIMEOUT, BRIGHT, DIM, SHIELD_ALPHA, MOTION_ON, MOTION_PCT,
-            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX};
-    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY};
+            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS};
+    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE};
 
     static int def(String k) {
         switch (k) {
@@ -53,6 +60,9 @@ final class Cfg {
             case BLE_ON: return 1;
             case RETURN_HOME: return 1;
             case BLE_MAX: return 3;
+            case RTSP_PORT: return 8554;
+            case RTSP_KBPS: return 2000;
+            case RTSP_FPS: return 8; // what the sensor gives at full resolution
             case API_PORT: return 6053;
             case MQTT_PORT: return 1883;
         }
@@ -62,7 +72,8 @@ final class Cfg {
     static int min(String k) {
         switch (k) {
             case TIMEOUT: return 5;
-            case BRIGHT: case MOTION_PCT: case FPS: case API_PORT: case MQTT_PORT: case BLE_MAX: return 1;
+            case BRIGHT: case MOTION_PCT: case FPS: case API_PORT: case MQTT_PORT: case BLE_MAX: case RTSP_PORT: case RTSP_FPS: return 1;
+            case RTSP_KBPS: return 200;
             case MOTION_WAKE: return 2;
             case CELL_DELTA: return 3;
         }
@@ -80,6 +91,9 @@ final class Cfg {
             case CELL_DELTA: return 120;
             case FPS: return 10;
             case BLE_MAX: return 7; // Android's Bluetooth stack: 7 links
+            case RTSP_KBPS: return 8000;
+            case RTSP_FPS: return 30;
+            case RTSP_ON: return 1;
             case API_PORT: case MQTT_PORT: return 65535;
         }
         return Integer.MAX_VALUE;
@@ -98,7 +112,9 @@ final class Cfg {
             case NAME: return es() ? "Tablet pared" : "Wall panel";
             case ID_PREFIX: return "wallpanel";
             case CAMERA_SIZE: return "320x240";
-            case HOME_PKG: return "io.homeassistant.companion.android"; // the smallest size this HAL scales without errors
+            case HOME_PKG: return "io.homeassistant.companion.android";
+            case RTSP_USER: return "panel";
+            case RTSP_SIZE: return "1600x1200"; // the sensor's whole field of view // the smallest size this HAL scales without errors
         }
         return v;
     }

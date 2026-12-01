@@ -49,6 +49,22 @@ final class MotionDetector {
     private volatile int cellDelta = 14;
     private volatile String wantedSize = "";
     volatile boolean onDemand = true;
+    /** The video encoder's input, while the RTSP stream is on: the camera also draws there. */
+    private volatile android.view.Surface streamSurface;
+    private volatile boolean streamingNow;
+
+    /** Adds (or with null removes) the encoder's surface: the camera session is rebuilt. */
+    void setStreamSurface(android.view.Surface s) {
+        streamSurface = s;
+        if (running && bh != null) bh.post(() -> {
+            bh.removeCallbacksAndMessages(null);
+            retryPending = false;
+            close();
+            open();
+        });
+    }
+
+    boolean streaming() { return streamingNow; }
     private Runnable shoot;
     private volatile boolean running;
     /** mean luma of the last frame (0..255): ~0 = the camera sees nothing (darkness) */
@@ -144,6 +160,8 @@ final class MotionDetector {
                     fpsRange = r;
             final Range<Integer> fr = fpsRange;
             final Size size = best;
+            final android.view.Surface stream = streamSurface;
+            streamingNow = stream != null;
 
             reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.YUV_420_888, 2);
             reader.setOnImageAvailableListener(r -> {
@@ -152,7 +170,7 @@ final class MotionDetector {
                     img = r.acquireLatestImage();
                     if (img == null) return;
                     long now = SystemClock.uptimeMillis();
-                    if (!onDemand && now - lastProc < intervalMs) return;
+                    if (streamingNow && now - lastProc < intervalMs) return; // the stream runs at 15-20 fps
                     lastProc = now;
                     process(img);
                 } catch (Exception ignored) {
@@ -166,16 +184,21 @@ final class MotionDetector {
                     if (g != gen) { c.close(); return; }
                     cam = c;
                     try {
-                        c.createCaptureSession(Collections.singletonList(reader.getSurface()),
+                        java.util.List<android.view.Surface> outs = new java.util.ArrayList<>();
+                        outs.add(reader.getSurface());
+                        if (stream != null) outs.add(stream);
+                        c.createCaptureSession(outs,
                                 new CameraCaptureSession.StateCallback() {
                                     @Override public void onConfigured(CameraCaptureSession s) {
                                         session = s;
                                         try {
-                                            CaptureRequest.Builder b = c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                                            CaptureRequest.Builder b = c.createCaptureRequest(
+                                                    stream != null ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
                                             b.addTarget(reader.getSurface());
+                                            if (stream != null) b.addTarget(stream);
                                             if (fr != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fr);
                                             final CaptureRequest req = b.build();
-                                            if (onDemand) {
+                                            if (onDemand && stream == null) {
                                                 // one frame per analysis instead of a 15-20 fps stream
                                                 shoot = new Runnable() {
                                                     @Override public void run() {
@@ -187,7 +210,7 @@ final class MotionDetector {
                                                 bh.post(shoot);
                                             } else s.setRepeatingRequest(req, null, bh);
                                             l.onCameraState("ok " + size.getWidth() + "x" + size.getHeight()
-                                                    + (fr != null ? " " + fr : ""));
+                                                    + (fr != null ? " " + fr : "") + (stream != null ? " + stream" : ""));
                                         } catch (Exception e) { retry(e.toString()); }
                                     }
                                     @Override public void onConfigureFailed(CameraCaptureSession s) { retry("session"); }

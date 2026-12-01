@@ -18,6 +18,8 @@ launcher; this app runs beside it and does the things the panel itself does badl
   thermometers, plant sensors, presence. With active connections on, Home Assistant also connects
   to devices through it (locks, meters, anything that needs GATT), and the API can be encrypted
   with ESPHome's own Noise key.
+- **A camera for Frigate**: the front camera as H.264 over RTSP, encoded in hardware, only while
+  someone watches, with the presence detection still running.
 - **The speaker in Home Assistant**: a media player for `tts.speak`, chimes and announcements,
   and a *Say* entity that speaks with the panel's own voice.
 - **It looks after itself**: temperature, memory, storage and load as sensors, and a watchdog that

@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
  * - LED strips, MQTT discovery for Home Assistant, and the ESPHome Bluetooth proxy.
  */
 public class PanelService extends Service implements MotionDetector.Listener, Mqtt.Listener,
-        BleScanner.Sink, EspApi.Listener, Speaker.Listener {
+        BleScanner.Sink, EspApi.Listener, Speaker.Listener, RtspServer.Host {
     static final String TAG = "WallPanel";
     static volatile PanelService instance;
 
@@ -58,6 +58,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     private BleScanner ble;
     private EspApi api;
     private Speaker speaker;
+    private RtspServer rtsp;
+    private String rtspState = "";
+    private VideoEncoder encoder;
     private Health health;
     private long lastTouchAt, lastWatch;
     private String base, devId, prefix;
@@ -136,6 +139,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         motion.stop();
         ble.stop();
         if (api != null) api.stop();
+        if (rtsp != null) rtsp.stop();
+        stopEncoder();
         if (mqtt != null) mqtt.stop();
         if (leds != null) leds.shutdown();
         speaker.shutdown();
@@ -153,7 +158,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             } catch (Exception e) { Log.w(TAG, "screen timeout", e); }
         }
         motion.setParams(cfg.i(Cfg.FPS), cfg.i(Cfg.CELL_DELTA), cfg.s(Cfg.CAMERA_SIZE));
-        if (cfg.i(Cfg.MOTION_ON) == 1) motion.start(); else motion.stop();
+        if (cfg.i(Cfg.MOTION_ON) == 1 || encoder != null) motion.start(); else motion.stop();
+        applyRtsp();
         setBrightness(dimmed ? cfg.i(Cfg.DIM) : cfg.i(Cfg.BRIGHT));
         if (shield != null) shield.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
         applyBle();
@@ -314,6 +320,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     // ---------------------------------------------------------------- camera
 
     @Override public void onMotionLevel(int pct) {
+        if (cfg.i(Cfg.MOTION_ON) != 1) return; // the camera may be on only for the stream
         motionLevel = pct;
         levelHist[levelPos++ % levelHist.length] = pct;
         long now = SystemClock.uptimeMillis();
@@ -414,6 +421,74 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     @Override public void onApiState(String s) { apiState = s; Log.i(TAG, "esphome api: " + s); }
+
+    // ---------------------------------------------------------------- RTSP camera
+
+    /** Starts, stops or restarts the RTSP server after the settings. */
+    private void applyRtsp() {
+        boolean want = cfg.i(Cfg.RTSP_ON) == 1;
+        if (want && cfg.s(Cfg.RTSP_PASS).isEmpty()) {
+            String abc = "abcdefghijkmnpqrstuvwxyz23456789";
+            java.security.SecureRandom r = new java.security.SecureRandom();
+            StringBuilder p = new StringBuilder();
+            for (int i = 0; i < 12; i++) p.append(abc.charAt(r.nextInt(abc.length())));
+            cfg.setS(Cfg.RTSP_PASS, p.toString());
+        }
+        String state = want + "|" + cfg.i(Cfg.RTSP_PORT) + "|" + cfg.s(Cfg.RTSP_USER) + "|" + cfg.s(Cfg.RTSP_PASS)
+                + "|" + cfg.s(Cfg.RTSP_SIZE) + "|" + cfg.i(Cfg.RTSP_KBPS) + "|" + cfg.i(Cfg.RTSP_FPS);
+        if (state.equals(rtspState)) return;
+        rtspState = state;
+        if (rtsp != null) { rtsp.stop(); rtsp = null; }
+        stopEncoder();
+        if (!want) return;
+        rtsp = new RtspServer(cfg.i(Cfg.RTSP_PORT), "camera", cfg.s(Cfg.RTSP_USER), cfg.s(Cfg.RTSP_PASS), this);
+        rtsp.start();
+        Log.i(TAG, "rtsp on port " + cfg.i(Cfg.RTSP_PORT));
+    }
+
+    /** RtspServer: a client asked for the stream. */
+    @Override public synchronized VideoEncoder ensureEncoder() {
+        if (encoder != null) return encoder;
+        try {
+            String[] wh = cfg.s(Cfg.RTSP_SIZE).split("x");
+            final RtspServer r = rtsp;
+            VideoEncoder e = new VideoEncoder(Integer.parseInt(wh[0]), Integer.parseInt(wh[1]), cfg.i(Cfg.RTSP_FPS),
+                    cfg.i(Cfg.RTSP_KBPS) * 1000, (nals, pts, key) -> { if (r != null) r.onAccessUnit(nals, pts, key); });
+            android.view.Surface s = e.start();
+            encoder = e;
+            h.post(() -> {
+                motion.setParams(cfg.i(Cfg.FPS), cfg.i(Cfg.CELL_DELTA), cfg.s(Cfg.CAMERA_SIZE));
+                motion.start();
+                motion.setStreamSurface(s);
+            });
+            return e;
+        } catch (Exception ex) {
+            Log.w(TAG, "encoder", ex);
+            return null;
+        }
+    }
+
+    /** RtspServer: clients playing changed. With nobody watching, the encoder stops after 10 s. */
+    @Override public void onClients(int playing) {
+        pub("rtsp_clients", String.valueOf(playing));
+        h.removeCallbacks(idleStream);
+        if (playing == 0) h.postDelayed(idleStream, 10_000);
+    }
+
+    private final Runnable idleStream = () -> {
+        RtspServer r = rtsp;
+        if (r == null || r.playing() == 0) stopEncoder();
+    };
+
+    private synchronized void stopEncoder() {
+        if (encoder == null) return;
+        motion.setStreamSurface(null);
+        final VideoEncoder e = encoder;
+        encoder = null;
+        h.postDelayed(e::stop, 1500); // after the camera let go of its surface
+        if (cfg.i(Cfg.MOTION_ON) != 1) motion.stop();
+        Log.i(TAG, "rtsp: nobody watching, encoder off");
+    }
 
     @Override public void onSpeakerState() {
         EspApi a = api;
@@ -518,6 +593,11 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("cmd_t", base + "/ble_active/set").put("stat_t", base + "/ble_active/state")
                     .put("ent_cat", "config").toString(), true);
 
+            m.publish(p + "switch/" + uid("rtsp") + "/config", entity(dev, "rtsp", cfg.tr("RTSP camera", "Cámara RTSP"), "mdi:cctv")
+                    .put("cmd_t", base + "/rtsp_enabled/set").put("stat_t", base + "/rtsp_enabled/state")
+                    .put("ent_cat", "config").toString(), true);
+            m.publish(p + "sensor/" + uid("rtsp_clients") + "/config", entity(dev, "rtsp_clients", cfg.tr("RTSP clients", "Clientes RTSP"), "mdi:account-eye")
+                    .put("stat_t", base + "/rtsp_clients").put("ent_cat", "diagnostic").toString(), true);
             // the panel's health
             m.publish(p + "sensor/" + uid("soc_temp") + "/config", entity(dev, "soc_temp", cfg.tr("SoC temperature", "Temperatura del SoC"), null)
                     .put("stat_t", base + "/soc_temp").put("unit_of_meas", "°C").put("dev_cla", "temperature")
@@ -615,6 +695,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                 case "motion_enabled":
                 case "ble_enabled":
                 case "ble_active":
+                case "rtsp_enabled":
                 case "return_home":
                     cfg.setI(key, val.equalsIgnoreCase("ON") ? 1 : 0);
                     applyConfig();
@@ -679,6 +760,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("ble_enabled/state", cfg.i(Cfg.BLE_ON) == 1 ? "ON" : "OFF");
         pub("return_home/state", cfg.i(Cfg.RETURN_HOME) == 1 ? "ON" : "OFF");
         pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
+        pub("rtsp_enabled/state", cfg.i(Cfg.RTSP_ON) == 1 ? "ON" : "OFF");
         pub("motion", motionOn ? "ON" : "OFF");
         publishLeds();
         h.post(this::publishHealth);
@@ -727,6 +809,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         w.println("ble_active=" + cfg.i(Cfg.BLE_ACTIVE) + " max=" + cfg.i(Cfg.BLE_MAX) + " gatt=" + (api != null ? api.gattDescription() : "off")
                 + " encryption=" + (api != null && api.encrypted() ? "noise" + (cfg.i(Cfg.API_PLAIN) == 1 ? "+plaintext" : "") : "off"));
         if (!cfg.s(Cfg.API_KEY).isEmpty()) w.println("api_key=" + cfg.s(Cfg.API_KEY));
+        w.println("rtsp=" + (rtsp == null ? "off" : "rtsp://" + cfg.s(Cfg.RTSP_USER) + ":" + cfg.s(Cfg.RTSP_PASS)
+                + "@<panel>:" + cfg.i(Cfg.RTSP_PORT) + "/camera clients=" + rtsp.describe())
+                + " encoder=" + (encoder == null ? "off" : encoder.width + "x" + encoder.height + " frames=" + encoder.frames));
         w.println("health: soc=" + health.socTemp() + "C load=" + health.load() + " ram=" + health.ramAvailableMb()
                 + "MB storage=" + health.storageFreePct() + "% front=" + health.foreground()
                 + " speaker=" + speaker.state() + " vol=" + speaker.volume());

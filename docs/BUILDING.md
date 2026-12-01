@@ -47,6 +47,9 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `ble_enabled`, `api_port` | 1, 6053 | Bluetooth proxy |
 | `ble_active` | 0 | active connections (GATT) through the proxy |
 | `ble_max_connections` | 3 | GATT connections at once, 1 to 7 |
+| `rtsp_enabled`, `rtsp_port` | 0, 8554 | the camera as H.264 over RTSP, at `/camera` |
+| `rtsp_user`, `rtsp_pass` | `panel`, - | Digest login (a password is generated when enabling, if empty) |
+| `rtsp_size`, `rtsp_fps`, `rtsp_kbps` | `1600x1200`, 8, 2000 | the encoder |
 | `api_key`, `api_plaintext` | -, 0 | Noise key in base64 (empty = no encryption); with a key, also accept plaintext |
 | `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass` | -, 1883 | broker |
 | `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |
@@ -82,6 +85,7 @@ ble=scanning adverts/min=1046 api=streaming to 192.168.1.10
 | `Mqtt` | A minimal MQTT 3.1.1 client (QoS 0, retain, last will). |
 | `EspApi`, `Proto` | ESPHome native API: plaintext and Noise framing, hello, device info, advertisements. |
 | `Noise`, `X25519` | The Noise NNpsk0 handshake and ChaCha20-Poly1305; X25519 in plain Java (Android 11 has none for apps), checked against RFC 7748 and the JDK. |
+| `VideoEncoder`, `RtspServer` | Hardware H.264 from the camera, and RTSP/RTP (RFC 6184) with Digest login. |
 | `Speaker` | The media player (MediaPlayer, audio focus, announcements) and the panel's TTS. |
 | `Health` | Temperature, memory, storage, load, boot time, the app in front. |
 | `GattProxy` | Active connections: connect, services, read, write, notify, descriptors, pairing, cache. |

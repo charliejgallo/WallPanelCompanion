@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — 2026-12-01
+
+- **RTSP camera** for Frigate or any NVR: the front camera as H.264 from the SoC's hardware
+  encoder, `rtsp://panel:<password>@<panel>:8554/camera`, Digest login, RTP over TCP. 1600x1200 at
+  about 8 fps by default; the encoder runs only while a client watches; presence detection keeps
+  running. A switch and a clients sensor in Home Assistant.
+
 ## 0.5.0 — 2026-12-01
 
 - **Speaker**: a media player in Home Assistant through the ESPHome API (URLs and media sources,
