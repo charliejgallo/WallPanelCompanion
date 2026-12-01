@@ -87,8 +87,6 @@ final class GattProxy {
         ctx.registerReceiver(bondReceiver, new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED));
     }
 
-    int connections() { return conns.size(); }
-
     /** Connections at once. Home Assistant learns it from the free-slots message, at once. */
     void setLimit(int n) {
         h.post(() -> {

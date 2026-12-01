@@ -27,8 +27,8 @@ updates from piling up again:
 adb shell pm disable-user --user 0 com.android.chrome
 ```
 
-The app's Home Assistant entities include nothing about storage, but the Companion app has an
-*Internal storage* sensor: enable it and alert below 20 %.
+Wall Panel Companion reports *Free storage* to Home Assistant: alert below 20 % (a recipe is in
+[HOME-ASSISTANT.md](HOME-ASSISTANT.md)), before the panel slows down again.
 
 ## Background apps
 
@@ -54,8 +54,9 @@ adb shell 'settings put global window_animation_scale 0; settings put global tra
 ## Screen
 
 With the screen off, a touch does not wake this panel, so it should never turn off: Wall Panel
-Companion sets Android's screen timeout to the maximum and dims the backlight instead. If you do
-not use the app, turn on *Keep screen on* in the Companion app's settings.
+Companion sets Android's screen timeout to the maximum and dims or switches off the backlight
+instead ([SCREEN.md](SCREEN.md)). If you do not use the app, turn on *Keep screen on* in the
+Companion app's settings.
 
 ## Home Assistant as the home app
 

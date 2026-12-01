@@ -48,7 +48,6 @@ final class MotionDetector {
     private volatile int intervalMs = 250;
     private volatile int cellDelta = 14;
     private volatile String wantedSize = "";
-    volatile boolean onDemand = true;
     /** The video encoder's input, while the RTSP stream is on: the camera also draws there. */
     private volatile android.view.Surface streamSurface;
     private volatile boolean streamingNow;
@@ -64,7 +63,6 @@ final class MotionDetector {
         });
     }
 
-    boolean streaming() { return streamingNow; }
     private Runnable shoot;
     private volatile boolean running;
     /** mean luma of the last frame (0..255): ~0 = the camera sees nothing (darkness) */
@@ -198,7 +196,7 @@ final class MotionDetector {
                                             if (stream != null) b.addTarget(stream);
                                             if (fr != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fr);
                                             final CaptureRequest req = b.build();
-                                            if (onDemand && stream == null) {
+                                            if (stream == null) {
                                                 // one frame per analysis instead of a 15-20 fps stream
                                                 shoot = new Runnable() {
                                                     @Override public void run() {
