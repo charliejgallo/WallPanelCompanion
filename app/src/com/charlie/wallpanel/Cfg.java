@@ -20,17 +20,20 @@ final class Cfg {
     static final String KEEP_ON = "keep_screen_on";     // 0/1: never let Android turn the screen off
     static final String BLE_ON = "ble_enabled";         // 0/1: ESPHome Bluetooth proxy
     static final String API_PORT = "api_port";          // ESPHome native API port
+    static final String RETURN_HOME = "return_home";    // 0/1: back to the dashboard when dimming
     static final String MQTT_PORT = "mqtt_port";
     static final String MQTT_HOST = "mqtt_host";
     static final String MQTT_USER = "mqtt_user";
     static final String MQTT_PASS = "mqtt_pass";
     static final String NAME = "device_name";
+    static final String HOME_PKG = "home_package";      // the dashboard app
+    static final String CAMERA_SIZE = "camera_size";   // "WxH" (falls back to the smallest)
     static final String LANG = "lang";                  // "", "en" or "es" ("" = the tablet's language)
     static final String ID_PREFIX = "id_prefix";        // MQTT topics and unique ids
 
     static final String[] INTS = {TIMEOUT, BRIGHT, DIM, SHIELD_ALPHA, MOTION_ON, MOTION_PCT,
-            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT};
-    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX};
+            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME};
+    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG};
 
     static int def(String k) {
         switch (k) {
@@ -44,6 +47,7 @@ final class Cfg {
             case FPS: return 4;
             case KEEP_ON: return 1;
             case BLE_ON: return 1;
+            case RETURN_HOME: return 1;
             case API_PORT: return 6053;
             case MQTT_PORT: return 1883;
         }
@@ -65,7 +69,7 @@ final class Cfg {
             case TIMEOUT: return 86400;
             case BRIGHT: case DIM: return 255;
             case SHIELD_ALPHA: return 230;
-            case MOTION_ON: case KEEP_ON: case BLE_ON: return 1;
+            case MOTION_ON: case KEEP_ON: case BLE_ON: case RETURN_HOME: return 1;
             case MOTION_PCT: return 90;
             case MOTION_WAKE: return 3600;
             case CELL_DELTA: return 120;
@@ -87,6 +91,8 @@ final class Cfg {
         switch (k) {
             case NAME: return es() ? "Tablet pared" : "Wall panel";
             case ID_PREFIX: return "wallpanel";
+            case CAMERA_SIZE: return "320x240";
+            case HOME_PKG: return "io.homeassistant.companion.android"; // the smallest size this HAL scales without errors
         }
         return v;
     }

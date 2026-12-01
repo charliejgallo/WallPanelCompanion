@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
         intField(col, Cfg.DIM, cfg.tr("Brightness when dimmed (0-255)", "Brillo atenuada (0-255)"));
         intField(col, Cfg.SHIELD_ALPHA, cfg.tr("Extra darkening when dimmed (0-230)", "Oscurecimiento extra atenuada (0-230)"));
         check(col, Cfg.KEEP_ON, cfg.tr("Never let Android turn the screen off", "Que Android nunca apague la pantalla"));
+        check(col, Cfg.RETURN_HOME, cfg.tr("Back to the dashboard when dimming", "Volver al dashboard al atenuar"));
 
         section(col, cfg.tr("Camera (someone nearby)", "Cámara (alguien cerca)"));
         check(col, Cfg.MOTION_ON, cfg.tr("Camera detection", "Detección por cámara"));

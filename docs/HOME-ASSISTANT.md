@@ -21,7 +21,7 @@ MQTT with:
 | **Motion nearby** (binary sensor) | Someone in front of the camera; on for 5 s after the last motion. |
 | **Motion level** (sensor, diagnostic) | % of the picture that changed, four times a second. For tuning. |
 | **LED strips** (light) | The side strips: colour and effect. |
-| **Camera detection**, **Bluetooth proxy** (switches, config) | |
+| **Camera detection**, **Bluetooth proxy**, **Back to dashboard when dimming** (switches, config) | |
 | **Time to dim**, **On after motion** (seconds), **Dimmed brightness** (0-255), **Motion threshold** (%), **Extra darkening** (numbers, config) | |
 | **BLE advertisements** (sensor, diagnostic) | Advertisements heard in the last minute. |
 

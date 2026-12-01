@@ -57,6 +57,57 @@ With the screen off, a touch does not wake this panel, so it should never turn o
 Companion sets Android's screen timeout to the maximum and dims the backlight instead. If you do
 not use the app, turn on *Keep screen on* in the Companion app's settings.
 
+## Home Assistant as the home app
+
+The Companion app can be the launcher, but with two home apps installed (it and the stock
+Launcher3) Android keeps no default: when the Companion app closes, the Home button lands on
+Launcher3, and an app that asks for "home" gets the *choose a home app* dialog. Make it the
+preferred one:
+
+```bash
+adb shell pm set-home-activity io.homeassistant.companion.android/.launch.LauncherAlias
+```
+
+Wall Panel Companion also brings the dashboard back every time the screen dims (*Back to
+dashboard when dimming*), so a panel left on another app, or whose Companion app closed, is on the
+dashboard again a minute later.
+
+## Compile the dashboard ahead of time
+
+Android compiles apps only partly (`speed-profile`) and interprets the rest. Compiling the
+Companion app and the WebView fully takes a couple of minutes and makes the app start and scroll
+a little faster (on the test panel: cold start 2.7-2.9 s, median frame 12 ms):
+
+```bash
+for p in io.homeassistant.companion.android com.google.android.webview; do
+  adb shell cmd package compile -m speed -f $p
+done
+```
+
+An update from the Play Store goes back to `speed-profile`; run it again after updates.
+
+## The camera's hidden cost
+
+The camera HAL scales every frame with Rockchip's RGA, and at some sizes the RGA fails and logs it
+(`rga_mm: ... map dma_buf error`), once per frame, about 300 log lines a second between logcat and
+the kernel console, while the HAL falls back to the CPU. At 320×240 and 640×480 it does not fail.
+And the sensor streams 15-20 frames a second whatever the app reads. Wall Panel Companion asks for
+320×240 and requests single frames, four a second, instead of a stream: the camera went from a
+third of a core to under a tenth. Any app that keeps this camera open pays this.
+
+## The dashboard itself
+
+What is left is Home Assistant's frontend, in the WebView. Measured through the WebView's
+DevTools (the firmware is a debug build, so the Companion app's WebView can be inspected with
+`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`), a dashboard showing nothing
+that changed still ran JavaScript a third of the time:
+
+- The automatic **Home dashboard's summary cards** (lights, climate, security...) recompute over
+  every entity in the house on every state change. A dashboard of your own for the panel, with the
+  cards it needs, avoids it.
+- **A noisy entity** is paid by every open frontend: an automation whose state changed three times
+  a second was the most frequent update on the test system.
+
 ## Not worth it
 
 - **A newer Android.** There are no builds for this board beyond the vendor's.

@@ -42,6 +42,8 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `motion_enabled`, `motion_pct`, `motion_wake_s` | 1, 12, 15 | camera on, threshold %, seconds on after motion |
 | `cell_delta`, `camera_fps` | 14, 4 | per-cell luma change, frames analysed per second |
 | `keep_screen_on` | 1 | set Android's screen timeout to the maximum |
+| `return_home`, `home_package` | 1, the Companion app | bring the dashboard to the front when dimming |
+| `camera_size` | `320x240` | camera stream size (`WxH`) |
 | `ble_enabled`, `api_port` | 1, 6053 | Bluetooth proxy |
 | `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass` | -, 1883 | broker |
 | `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |

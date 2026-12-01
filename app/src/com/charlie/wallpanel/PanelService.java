@@ -136,7 +136,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                 Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, Integer.MAX_VALUE);
             } catch (Exception e) { Log.w(TAG, "screen timeout", e); }
         }
-        motion.setParams(cfg.i(Cfg.FPS), cfg.i(Cfg.CELL_DELTA));
+        motion.setParams(cfg.i(Cfg.FPS), cfg.i(Cfg.CELL_DELTA), cfg.s(Cfg.CAMERA_SIZE));
         if (cfg.i(Cfg.MOTION_ON) == 1) motion.start(); else motion.stop();
         setBrightness(dimmed ? cfg.i(Cfg.DIM) : cfg.i(Cfg.BRIGHT));
         if (shield != null) shield.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
@@ -163,6 +163,26 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         setBrightness(cfg.i(Cfg.DIM));
         addShield();
         publishScreen();
+        if (cfg.i(Cfg.RETURN_HOME) == 1) returnHome();
+    }
+
+    /**
+     * Brings the dashboard back to the front: if Home Assistant closed or someone left another app
+     * open, the panel is on the dashboard again once it dims. The HOME intent goes to the dashboard
+     * package explicitly (without it Android may show the "choose a home app" dialog), and when the
+     * dashboard is already in front it does not redraw.
+     */
+    private void returnHome() {
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .setPackage(cfg.s(Cfg.HOME_PKG)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (i.resolveActivity(getPackageManager()) == null) {
+                i = getPackageManager().getLaunchIntentForPackage(cfg.s(Cfg.HOME_PKG));
+                if (i == null) { Log.w(TAG, "return home: " + cfg.s(Cfg.HOME_PKG) + " not found"); return; }
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+            startActivity(i);
+        } catch (Exception e) { Log.w(TAG, "return home", e); }
     }
 
     /** Wakes the screen if needed and keeps it on for at least `secs` seconds. */
@@ -388,6 +408,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("cmd_t", base + "/ble_enabled/set").put("stat_t", base + "/ble_enabled/state")
                     .put("ent_cat", "config").toString(), true);
 
+            m.publish(p + "switch/" + uid("return_home") + "/config", entity(dev, "return_home", cfg.tr("Back to dashboard when dimming", "Volver al dashboard al atenuar"), "mdi:home-import-outline")
+                    .put("cmd_t", base + "/return_home/set").put("stat_t", base + "/return_home/state")
+                    .put("ent_cat", "config").toString(), true);
+
             m.publish(p + "sensor/" + uid("ble_rate") + "/config", entity(dev, "ble_rate", cfg.tr("BLE advertisements", "Anuncios BLE"), "mdi:bluetooth-audio")
                     .put("stat_t", base + "/ble_rate").put("unit_of_meas", "/min")
                     .put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
@@ -445,6 +469,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     break;
                 case "motion_enabled":
                 case "ble_enabled":
+                case "return_home":
                     cfg.setI(key, val.equalsIgnoreCase("ON") ? 1 : 0);
                     applyConfig();
                     break;
@@ -506,6 +531,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             pub(k + "/state", String.valueOf(cfg.i(k)));
         pub("motion_enabled/state", cfg.i(Cfg.MOTION_ON) == 1 ? "ON" : "OFF");
         pub("ble_enabled/state", cfg.i(Cfg.BLE_ON) == 1 ? "ON" : "OFF");
+        pub("return_home/state", cfg.i(Cfg.RETURN_HOME) == 1 ? "ON" : "OFF");
         pub("motion", motionOn ? "ON" : "OFF");
         publishLeds();
         h.removeCallbacks(bleRate);

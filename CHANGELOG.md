@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 — 2026-12-01
+
+- The camera asks for one frame at a time at 320×240, instead of a 15-20 fps stream at 176×144:
+  the camera's cost went from a third of a core to under a tenth, and the HAL stopped logging an
+  RGA error per frame. `camera_size` picks another size.
+- Back to the dashboard when dimming (`return_home`, a switch in Home Assistant): a panel left on
+  another app, or whose Companion app closed, is on the dashboard again once it dims.
+- docs/TUNING.md: Home Assistant as the preferred home app, compiling it ahead of time, the
+  camera's cost, and what the dashboard itself costs.
+
 ## 0.3.0 — 2026-12-01
 
 - **Bluetooth proxy for Home Assistant**: an ESPHome native API server (plaintext, port 6053,

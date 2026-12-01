@@ -45,15 +45,23 @@ final class MotionDetector {
     private long lastProc;
     private volatile int intervalMs = 250;
     private volatile int cellDelta = 14;
+    private volatile String wantedSize = "";
+    volatile boolean onDemand = true;
+    private Runnable shoot;
     private volatile boolean running;
     /** mean luma of the last frame (0..255): ~0 = the camera sees nothing (darkness) */
     volatile int luma = -1;
 
     MotionDetector(Context ctx, Listener l) { this.ctx = ctx; this.l = l; }
 
-    void setParams(int fps, int cellDelta) {
+    /** size: "WxH" from the camera's list, or "" for the smallest. A new size reopens the camera. */
+    void setParams(int fps, int cellDelta, String size) {
         intervalMs = 1000 / Math.max(1, fps);
         this.cellDelta = cellDelta;
+        if (!size.equals(wantedSize)) {
+            wantedSize = size;
+            if (running) bh.post(() -> { close(); open(); });
+        }
     }
 
     void start() {
@@ -99,6 +107,7 @@ final class MotionDetector {
             StreamConfigurationMap map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             Size best = null;
             for (Size s : map.getOutputSizes(ImageFormat.YUV_420_888)) {
+                if ((s.getWidth() + "x" + s.getHeight()).equals(wantedSize)) { best = s; break; }
                 if (s.getWidth() < 160 || s.getHeight() < 120) continue;
                 if (best == null || (long) s.getWidth() * s.getHeight() < (long) best.getWidth() * best.getHeight())
                     best = s;
@@ -120,7 +129,7 @@ final class MotionDetector {
                     img = r.acquireLatestImage();
                     if (img == null) return;
                     long now = SystemClock.uptimeMillis();
-                    if (now - lastProc < intervalMs) return;
+                    if (!onDemand && now - lastProc < intervalMs) return;
                     lastProc = now;
                     process(img);
                 } catch (Exception ignored) {
@@ -141,7 +150,18 @@ final class MotionDetector {
                                             CaptureRequest.Builder b = c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                                             b.addTarget(reader.getSurface());
                                             if (fr != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fr);
-                                            s.setRepeatingRequest(b.build(), null, bh);
+                                            final CaptureRequest req = b.build();
+                                            if (onDemand) {
+                                                // one frame per analysis instead of a 15-20 fps stream
+                                                shoot = new Runnable() {
+                                                    @Override public void run() {
+                                                        if (session != s) return;
+                                                        try { s.capture(req, null, bh); } catch (Exception e) { retry(e.toString()); return; }
+                                                        bh.postDelayed(this, intervalMs);
+                                                    }
+                                                };
+                                                bh.post(shoot);
+                                            } else s.setRepeatingRequest(req, null, bh);
                                             l.onCameraState("ok " + size.getWidth() + "x" + size.getHeight()
                                                     + (fr != null ? " " + fr : ""));
                                         } catch (Exception e) { retry(e.toString()); }
@@ -167,9 +187,10 @@ final class MotionDetector {
         int rs = y.getRowStride(), ps = y.getPixelStride();
         int[] cur = new int[GW * GH];
         int[] cnt = new int[GW * GH];
-        for (int py = 0; py < h; py += 2) {
+        int step = Math.max(2, w / 128); // ~128 samples across, whatever the size
+        for (int py = 0; py < h; py += step) {
             int gy = py * GH / h, row = py * rs;
-            for (int px = 0; px < w; px += 2) {
+            for (int px = 0; px < w; px += step) {
                 int g = gy * GW + px * GW / w;
                 cur[g] += buf.get(row + px * ps) & 0xff;
                 cnt[g]++;
