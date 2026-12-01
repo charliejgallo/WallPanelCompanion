@@ -293,13 +293,15 @@ final class EspApi {
         }
 
         private synchronized void rawFrame(byte[] data) throws IOException {
+            final OutputStream o = out;
+            if (o == null) throw new IOException("closed");
             byte[] f = new byte[3 + data.length];
             f[0] = 1;
             f[1] = (byte) (data.length >> 8);
             f[2] = (byte) data.length;
             System.arraycopy(data, 0, f, 3, data.length);
-            out.write(f);
-            out.flush();
+            o.write(f);
+            o.flush();
         }
 
         // ---------------------------------------------------------------- messages
@@ -346,7 +348,8 @@ final class EspApi {
         }
 
         synchronized void send(int type, byte[] payload) {
-            if (out == null) return;
+            final OutputStream o = out; // close() may clear it from the reader thread
+            if (o == null) return;
             try {
                 if (noise != null) {
                     byte[] m = new byte[4 + payload.length];
@@ -362,10 +365,10 @@ final class EspApi {
                     Proto.varint(f, payload.length);
                     Proto.varint(f, type);
                     f.write(payload, 0, payload.length);
-                    out.write(f.toByteArray());
-                    out.flush();
+                    o.write(f.toByteArray());
+                    o.flush();
                 }
-            } catch (IOException | GeneralSecurityException e) {
+            } catch (IOException | GeneralSecurityException | RuntimeException e) {
                 close();
             }
         }

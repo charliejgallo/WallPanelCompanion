@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1 — 2026-12-01
+
+- Fixed a crash: an advertisement sent while the API connection was closing (a race on the output
+  stream) took the app down. Android restarted it from the background, where Android 11 refuses
+  the camera, so presence stopped working.
+- When Android refuses the camera, the app starts itself again from the foreground (at most every
+  two minutes) and the camera comes back.
+- Camera retries are one at a time: Android reports a failure through two callbacks, and the
+  retries doubled every round.
+
 ## 0.4.0 — 2026-12-01
 
 - **Active Bluetooth proxy**: Home Assistant can connect to BLE devices through the panel (connect,

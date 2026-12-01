@@ -30,6 +30,8 @@ final class MotionDetector {
     interface Listener {
         void onMotionLevel(int percent);
         void onCameraState(String state);
+        /** Android refused the camera to a service started from the background. */
+        void onCameraBlocked();
     }
 
     private static final int GW = 32, GH = 24;
@@ -79,13 +81,33 @@ final class MotionDetector {
         l.onCameraState("off");
     }
 
+    private int gen;              // bumped on every open/close: callbacks of an older camera are ignored
+    private boolean retryPending;
+
+    /** One retry at a time (Android reports a failure through more than one callback). */
     private void retry(String why) {
+        if (retryPending) return;
+        retryPending = true;
         l.onCameraState("error: " + why + " (retrying in 15 s)");
         close();
-        if (running) bh.postDelayed(this::open, 15000);
+        // 3 = ERROR_CAMERA_DISABLED: what Android 11 answers a service started from the background
+        if (why.equals("code 3") || why.startsWith("no camera permission")) l.onCameraBlocked();
+        if (running) bh.postDelayed(() -> { retryPending = false; open(); }, 15000);
+    }
+
+    /** Try again now (after the service was started again from the foreground). */
+    void reopenSoon() {
+        if (!running || bh == null) return;
+        bh.post(() -> {
+            if (cam != null || session != null) return;
+            bh.removeCallbacksAndMessages(null);
+            retryPending = false;
+            open();
+        });
     }
 
     private void close() {
+        gen++;
         try { if (session != null) session.close(); } catch (Exception ignored) { }
         try { if (cam != null) cam.close(); } catch (Exception ignored) { }
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
@@ -94,6 +116,7 @@ final class MotionDetector {
 
     private void open() {
         if (!running) return;
+        final int g = ++gen;
         try {
             CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
             String[] ids = cm.getCameraIdList();
@@ -140,6 +163,7 @@ final class MotionDetector {
 
             cm.openCamera(id, new CameraDevice.StateCallback() {
                 @Override public void onOpened(CameraDevice c) {
+                    if (g != gen) { c.close(); return; }
                     cam = c;
                     try {
                         c.createCaptureSession(Collections.singletonList(reader.getSurface()),
@@ -170,8 +194,8 @@ final class MotionDetector {
                                 }, bh);
                     } catch (CameraAccessException e) { retry(e.toString()); }
                 }
-                @Override public void onDisconnected(CameraDevice c) { retry("disconnected"); }
-                @Override public void onError(CameraDevice c, int e) { retry("code " + e); }
+                @Override public void onDisconnected(CameraDevice c) { if (g == gen) retry("disconnected"); else c.close(); }
+                @Override public void onError(CameraDevice c, int e) { if (g == gen) retry("code " + e); else c.close(); }
             }, bh);
         } catch (SecurityException e) {
             retry("no camera permission");

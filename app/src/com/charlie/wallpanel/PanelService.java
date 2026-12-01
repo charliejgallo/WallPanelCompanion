@@ -83,11 +83,11 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
 
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("panel", "Wall Panel Companion", NotificationManager.IMPORTANCE_MIN));
-        Notification n = new Notification.Builder(this, "panel")
+        notification = new Notification.Builder(this, "panel")
                 .setContentTitle("Wall Panel Companion")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true).build();
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
 
         addWatcher();
         if (Leds.available()) {
@@ -103,6 +103,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        // a start from the foreground (StartActivity) restores the camera and location access
+        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        motion.reopenSoon();
         if (intent == null) return START_STICKY;
         if (cfg.apply(intent.getExtras())) applyConfig();
         String cmd = intent.getStringExtra("cmd");
@@ -287,6 +290,27 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     @Override public void onCameraState(String s) { cameraState = s; Log.i(TAG, "camera: " + s); }
+
+    private long lastForegroundRestart;
+    private Notification notification;
+
+    /**
+     * Android 11 refuses the camera to a foreground service that was (re)started from the
+     * background: after a crash, or by the system. StartActivity starts it again from the
+     * foreground (allowed: the app may draw overlays), at most every two minutes.
+     */
+    @Override public void onCameraBlocked() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastForegroundRestart < 120_000 && lastForegroundRestart != 0) return;
+        lastForegroundRestart = now;
+        Log.i(TAG, "camera blocked: restarting the service from the foreground");
+        h.post(() -> {
+            try {
+                startActivity(new Intent(this, StartActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            } catch (Exception e) { Log.w(TAG, "start activity", e); }
+        });
+    }
 
     private int maxLevel10s() {
         int m = 0;

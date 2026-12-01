@@ -152,7 +152,11 @@ final class BleScanner {
                     batch = new ArrayList<>(pending.subList(0, n));
                     pending.subList(0, n).clear();
                 }
-                sink.onAdvertisements(batch);
+                try {
+                    sink.onAdvertisements(batch);
+                } catch (RuntimeException e) { // never let a send take the whole app down
+                    android.util.Log.w(PanelService.TAG, "advertisements", e);
+                }
             }
             if (running) h.postDelayed(this, FLUSH_MS);
         }
