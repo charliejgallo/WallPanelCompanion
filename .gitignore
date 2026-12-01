@@ -3,3 +3,6 @@ dist/
 *.keystore
 *.apk
 .DS_Store
+test/esp32-gatt/build/
+test/esp32-gatt/sdkconfig
+test/esp32-gatt/sdkconfig.old

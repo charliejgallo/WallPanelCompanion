@@ -60,20 +60,61 @@ or `r,g,b`; `effect` an effect's id or name. `off` ends a notification early.
 
 The app runs a small ESPHome native API server on port 6053 and announces itself over mDNS as
 `_esphomelib._tcp`, so Home Assistant offers it as a discovered **ESPHome** device. Add it (no
-encryption key) and it becomes a Bluetooth scanner like an ESP32 proxy: passive scanning with raw
+encryption key, or see *Encryption* below) and it becomes a Bluetooth scanner like an ESP32 proxy: passive scanning with raw
 advertisements, which is what sensors need (Xiaomi, Govee, Inkbird, SwitchBot, BTHome, iBeacons
 for presence...).
 
 If it is not discovered, add it by hand: *Settings → Devices & services → Add integration →
 ESPHome*, the panel's IP, port 6053.
 
-Limits:
+### Active connections
 
-- **No active connections** (GATT): devices that must be connected to, rather than listened to,
-  need a real ESP32 proxy.
-- **Plaintext only.** The API connection is not encrypted (ESPHome's Noise encryption is not
-  implemented); keep the panel on your own network.
+With **Bluetooth active connections** on (a switch in the MQTT device, or `ble_active`), Home
+Assistant can also *connect* to devices through the panel, for the integrations that need it
+(locks, some thermostats and meters, SwitchBot commands): connect, read, write with and without
+response, notifications and indications, descriptors, pairing and cache clearing, up to three
+devices at a time. Switching it restarts the API server, so Home Assistant reconnects and sees the
+new capabilities. It starts off.
+
+How it maps onto Android, and what that costs:
+
+- ESPHome names attributes by ATT handle; Android hides handles. A service's and a
+  characteristic's instance id are their handles. A descriptor's handle is in a field Android 11
+  does not let apps read (`hidden API ... denied`), so the app counts it: the characteristic's
+  value handle + 1 + the descriptor's index, which is how GATT servers lay them out in practice.
+  (`adb shell settings put global hidden_api_policy 1` would let it read the real one.)
+- Android runs one GATT operation at a time per connection: requests are queued.
+- When a device answers a read with "insufficient authentication", Android tries to pair by
+  itself and keeps the link busy, refusing everything else. After 9 s without an answer the app
+  reports the error and drops that connection, so Home Assistant can connect again cleanly.
+- Pairing with a PIN shows Android's own dialog on the panel.
+
+Tested through the panel with `aioesphomeapi`: a Xiaomi LYWSD02 thermometer (connect in about
+2 s, MTU 132, the full service tree, reads, temperature notifications through its CCCD) and the
+test firmware in [test/esp32-gatt](../test/esp32-gatt) with [test/proxy_test.py](../test/proxy_test.py).
+
+### Encryption
+
+ESPHome's Noise encryption (`Noise_NNpsk0_25519_ChaChaPoly_SHA256`) is implemented. Create a key
+on the panel and give it to Home Assistant:
+
+```bash
+adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --es cmd gen_api_key
+adb shell dumpsys activity service com.charlie.wallpanel/.PanelService | grep api_key
+```
+
+(or *New encryption key* in the app's settings). From then on a client without the key is told the
+connection requires encryption, and Home Assistant asks for it (*Settings → Devices & services →
+ESPHome → the panel → Reconfigure*). `api_plaintext` = 1 keeps accepting clients without the key
+while you switch over. `api_key` = empty goes back to plaintext.
+
+The key travels only in that `dumpsys` output and the app's settings screen, never over MQTT.
+
+### Limits
+
 - Android 11 needs location turned on to return scan results, and does not tell apps whether an
-  address is public or random: every address is reported as public.
+  address is public or random: every address is reported as public. Connecting works anyway,
+  because Android remembers each device's address type from the scan.
 - The scan is restarted every 25 minutes, because Android quietly downgrades a scan that runs for
   30 minutes.
+- The panel's Broadcom radio is modest: three connections at once is the limit offered.

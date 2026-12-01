@@ -76,7 +76,14 @@ public class MainActivity extends Activity {
 
         section(col, cfg.tr("Bluetooth proxy (ESPHome)", "Proxy Bluetooth (ESPHome)"));
         check(col, Cfg.BLE_ON, cfg.tr("Bluetooth proxy for Home Assistant", "Proxy Bluetooth para Home Assistant"));
+        check(col, Cfg.BLE_ACTIVE, cfg.tr("Active connections (GATT)", "Conexiones activas (GATT)"));
         intField(col, Cfg.API_PORT, cfg.tr("ESPHome API port", "Puerto de la API de ESPHome"));
+        strField(col, Cfg.API_KEY, cfg.tr("Encryption key (base64, empty = none)", "Clave de cifrado (base64, vacía = sin cifrado)"), false);
+        check(col, Cfg.API_PLAIN, cfg.tr("With a key, still accept unencrypted clients", "Con clave, aceptar también clientes sin cifrar"));
+        col.addView(button(cfg.tr("New encryption key", "Nueva clave de cifrado"), v -> {
+            PanelService s = PanelService.instance;
+            if (s != null) { s.newApiKey(); recreate(); }
+        }));
 
         section(col, "MQTT (Home Assistant)");
         strField(col, Cfg.NAME, cfg.tr("Name in Home Assistant", "Nombre en Home Assistant"), false);

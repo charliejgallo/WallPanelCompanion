@@ -43,7 +43,43 @@ final class Proto {
         return this;
     }
 
+    /** A packed repeated varint field (proto3's default for repeated numbers). */
+    Proto packed(int field, long... vals) {
+        ByteArrayOutputStream p = new ByteArrayOutputStream();
+        for (long v : vals) varint(p, v);
+        return bytes(field, p.toByteArray());
+    }
+
     byte[] toBytes() { return b.toByteArray(); }
+
+    /** Reads one length-delimited (bytes/string) field; empty if absent. */
+    static byte[] bytesField(byte[] msg, int wanted) {
+        int i = 0;
+        try {
+            while (i < msg.length) {
+                long[] kv = varintAt(msg, i);
+                i = (int) kv[1];
+                int field = (int) (kv[0] >>> 3), wire = (int) (kv[0] & 7);
+                if (wire == 0) {
+                    i = (int) varintAt(msg, i)[1];
+                } else if (wire == 2) {
+                    long[] len = varintAt(msg, i);
+                    int start = (int) len[1], n = (int) len[0];
+                    if (field == wanted) {
+                        byte[] out = new byte[n];
+                        System.arraycopy(msg, start, out, 0, n);
+                        return out;
+                    }
+                    i = start + n;
+                } else if (wire == 5) {
+                    i += 4;
+                } else if (wire == 1) {
+                    i += 8;
+                } else break;
+            }
+        } catch (ArrayIndexOutOfBoundsException ignored) { }
+        return new byte[0];
+    }
 
     private void key(int field, int wire) { varint(b, ((long) field << 3) | wire); }
 

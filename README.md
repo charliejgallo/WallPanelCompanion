@@ -15,12 +15,14 @@ launcher; this app runs beside it and does the things the panel itself does badl
   go back to what they were.
 - **A Bluetooth proxy for Home Assistant.** The panel speaks ESPHome's native API, so Home
   Assistant adds it like an ESP32 running `bluetooth_proxy` and hears every BLE sensor around it:
-  thermometers, plant sensors, presence.
+  thermometers, plant sensors, presence. With active connections on, Home Assistant also connects
+  to devices through it (locks, meters, anything that needs GATT), and the API can be encrypted
+  with ESPHome's own Noise key.
 - **Everything is set from Home Assistant**, over MQTT discovery: the screen as a light (on/dim,
   brightness), *motion nearby*, the motion level for tuning, the time before dimming, the dimmed
   brightness, the camera and proxy switches.
 
-The app is 45 KB, has no dependencies, needs no root, and is built with a shell script, no Gradle.
+The app is about 60 KB, has no dependencies, needs no root, and is built with a shell script, no Gradle.
 
 The [guide](docs/) covers the rest of what made the panel usable: a full backup of the eMMC before
 touching anything, the 20 GB of orphaned Chrome libraries that had filled its storage, what to stop

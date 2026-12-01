@@ -108,6 +108,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         String cmd = intent.getStringExtra("cmd");
         if ("dim".equals(cmd)) dim();
         if ("wake".equals(cmd)) wake(cfg.i(Cfg.TIMEOUT));
+        if ("gen_api_key".equals(cmd)) newApiKey();
         for (String k : new String[]{"led", "led_rgb", "led_effect", "led_notify"}) {
             String v = intent.getStringExtra(k);
             if (v != null) handleLed(k, v);
@@ -295,20 +296,48 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
 
     // ---------------------------------------------------------------- Bluetooth proxy
 
+    private String apiKeyState = "";
+
+    /**
+     * Starts, stops or restarts the ESPHome API. A change of port, key or active connections
+     * restarts it: the clients reconnect and read the new capabilities (Home Assistant only reads
+     * them when it connects).
+     */
     private void applyBle() {
         boolean want = cfg.i(Cfg.BLE_ON) == 1;
-        if (want && api == null) {
-            String mac = fakeMac(0), name = hostname(cfg.s(Cfg.NAME));
-            api = new EspApi(this, cfg.i(Cfg.API_PORT), name, cfg.s(Cfg.NAME), mac, fakeMac(1),
-                    Build.HARDWARE + " Android " + Build.VERSION.RELEASE, this);
-            api.start();
-            ble.start();
-        } else if (!want && api != null) {
-            ble.stop();
+        String state = cfg.i(Cfg.API_PORT) + "|" + cfg.s(Cfg.API_KEY) + "|" + cfg.i(Cfg.API_PLAIN) + "|"
+                + cfg.i(Cfg.BLE_ACTIVE) + "|" + cfg.s(Cfg.NAME);
+        if (api != null && (!want || !state.equals(apiKeyState))) {
             api.stop();
             api = null;
             apiState = "off";
         }
+        if (!want) { ble.stop(); return; }
+        if (api == null) {
+            byte[] psk = null;
+            String key = cfg.s(Cfg.API_KEY);
+            if (!key.isEmpty()) {
+                try {
+                    psk = android.util.Base64.decode(key, android.util.Base64.DEFAULT);
+                    if (psk.length != 32) { Log.w(TAG, "api_key is not 32 bytes: ignored"); psk = null; }
+                } catch (IllegalArgumentException e) { Log.w(TAG, "api_key is not base64: ignored"); }
+            }
+            String mac = fakeMac(0), name = hostname(cfg.s(Cfg.NAME));
+            api = new EspApi(this, cfg.i(Cfg.API_PORT), name, cfg.s(Cfg.NAME), mac, fakeMac(1),
+                    Build.HARDWARE + " Android " + Build.VERSION.RELEASE, psk, cfg.i(Cfg.API_PLAIN) == 1,
+                    cfg.i(Cfg.BLE_ACTIVE) == 1, this);
+            apiKeyState = state;
+            api.start();
+        }
+        ble.start();
+    }
+
+    /** A new random Noise key for the ESPHome API (what Home Assistant asks for when adding it). */
+    void newApiKey() {
+        byte[] k = new byte[32];
+        new java.security.SecureRandom().nextBytes(k);
+        cfg.setS(Cfg.API_KEY, android.util.Base64.encodeToString(k, android.util.Base64.NO_WRAP));
+        applyConfig();
     }
 
     @Override public void onAdvertisements(List<byte[]> ads) {
@@ -412,6 +441,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("cmd_t", base + "/return_home/set").put("stat_t", base + "/return_home/state")
                     .put("ent_cat", "config").toString(), true);
 
+            m.publish(p + "switch/" + uid("ble_active") + "/config", entity(dev, "ble_active", cfg.tr("Bluetooth active connections", "Conexiones Bluetooth activas"), "mdi:bluetooth-transfer")
+                    .put("cmd_t", base + "/ble_active/set").put("stat_t", base + "/ble_active/state")
+                    .put("ent_cat", "config").toString(), true);
+
             m.publish(p + "sensor/" + uid("ble_rate") + "/config", entity(dev, "ble_rate", cfg.tr("BLE advertisements", "Anuncios BLE"), "mdi:bluetooth-audio")
                     .put("stat_t", base + "/ble_rate").put("unit_of_meas", "/min")
                     .put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
@@ -469,6 +502,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     break;
                 case "motion_enabled":
                 case "ble_enabled":
+                case "ble_active":
                 case "return_home":
                     cfg.setI(key, val.equalsIgnoreCase("ON") ? 1 : 0);
                     applyConfig();
@@ -532,6 +566,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("motion_enabled/state", cfg.i(Cfg.MOTION_ON) == 1 ? "ON" : "OFF");
         pub("ble_enabled/state", cfg.i(Cfg.BLE_ON) == 1 ? "ON" : "OFF");
         pub("return_home/state", cfg.i(Cfg.RETURN_HOME) == 1 ? "ON" : "OFF");
+        pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
         pub("motion", motionOn ? "ON" : "OFF");
         publishLeds();
         h.removeCallbacks(bleRate);
@@ -564,6 +599,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         w.println("mqtt=" + mqttState);
         w.println("ble=" + ble.state + " adverts/min=" + ble.perMinute() + " api=" + apiState
                 + (api != null ? " clients=" + api.clientsDescription() : ""));
+        w.println("ble_active=" + cfg.i(Cfg.BLE_ACTIVE) + " gatt=" + (api != null ? api.gattDescription() : "off")
+                + " encryption=" + (api != null && api.encrypted() ? "noise" + (cfg.i(Cfg.API_PLAIN) == 1 ? "+plaintext" : "") : "off"));
+        if (!cfg.s(Cfg.API_KEY).isEmpty()) w.println("api_key=" + cfg.s(Cfg.API_KEY));
         w.println("overlay=" + Settings.canDrawOverlays(this) + " settings=" + Settings.System.canWrite(this)
                 + " watcher=" + (watcher != null) + " shield=" + (shield != null));
         w.println(leds == null ? "leds=unavailable" : "leds=" + (leds.isOn() ? "ON" : "OFF")

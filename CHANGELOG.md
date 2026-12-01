@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-01
+
+- **Active Bluetooth proxy**: Home Assistant can connect to BLE devices through the panel (connect,
+  services, read, write, notify/indicate, descriptors, pairing, cache clearing, three at a time).
+  Off by default; a *Bluetooth active connections* switch in Home Assistant (`ble_active`).
+- **Encrypted API**: ESPHome's Noise (`Noise_NNpsk0_25519_ChaChaPoly_SHA256`), with X25519 in
+  plain Java. `cmd gen_api_key`, `api_key`, `api_plaintext` for the switch-over. Off by default.
+- test/esp32-gatt: a GATT test server for an ESP32; test/proxy_test.py drives it through the panel.
+
 ## 0.3.1 — 2026-12-01
 
 - The camera asks for one frame at a time at 320×240, instead of a 15-20 fps stream at 176×144:
