@@ -38,7 +38,8 @@ import java.util.UUID;
  * Android runs one GATT operation at a time per connection, so requests are queued.
  */
 final class GattProxy {
-    interface Out { void send(int type, byte[] payload); }
+    /** `to` is the API client a message is for (the one that opened the connection). */
+    interface Out { void send(Object to, int type, byte[] payload); }
 
     static final int LIMIT = 3;
     // api.proto message ids
@@ -50,15 +51,16 @@ final class GattProxy {
     private static final int REQ_CONNECT = 0, REQ_DISCONNECT = 1, REQ_PAIR = 2, REQ_UNPAIR = 3,
             REQ_CONNECT_V3_CACHE = 4, REQ_CONNECT_V3_NO_CACHE = 5, REQ_CLEAR_CACHE = 6;
     private static final int GATT_ERROR = 133, NO_RESOURCES = 128, NOT_CONNECTED = 0x0101, BAD_HANDLE = 0x01;
-    private static final long OP_TIMEOUT_MS = 9_000;
+    private static final long OP_TIMEOUT_MS = 9_000, BONDING_MAX_MS = 60_000;
 
     private final Context ctx;
     private final Out out;
     private final HandlerThread thread = new HandlerThread("gatt");
     private final Handler h;
     private final Map<Long, Conn> conns = new LinkedHashMap<>();
-    private final Map<Long, Boolean> pairing = new HashMap<>();
-    private boolean freeSubscribed;
+    private final Map<Long, Object> pairing = new HashMap<>();          // address -> who asked
+    private final java.util.Set<Object> freeSubscribers = new java.util.HashSet<>();
+    private Object requester;                                           // the client of the request being handled
     private final BroadcastReceiver bondReceiver;
 
     GattProxy(Context ctx, Out out) {
@@ -75,11 +77,9 @@ final class GattProxy {
                 h.post(() -> {
                     if (!pairing.containsKey(addr)) return;
                     if (st == BluetoothDevice.BOND_BONDED) {
-                        pairing.remove(addr);
-                        send(PAIR_RESP, new Proto().uintForced(1, addr).bool(2, true).toBytes());
+                        send(pairing.remove(addr), PAIR_RESP, new Proto().uintForced(1, addr).bool(2, true).toBytes());
                     } else if (st == BluetoothDevice.BOND_NONE) {
-                        pairing.remove(addr);
-                        send(PAIR_RESP, new Proto().uintForced(1, addr).uint(3, 1).toBytes());
+                        send(pairing.remove(addr), PAIR_RESP, new Proto().uintForced(1, addr).uint(3, 1).toBytes());
                     }
                 });
             }
@@ -99,10 +99,15 @@ final class GattProxy {
     }
 
     /** All API clients went away: drop every connection, as an ESP32 proxy does. */
-    void disconnectAll() {
+    void disconnectAll() { clientGone(null); }
+
+    /** An API client went away: drop the connections it opened (all of them for null), as ESPHome does. */
+    void clientGone(Object client) {
         h.post(() -> {
-            freeSubscribed = false;
+            if (client == null) freeSubscribers.clear(); else freeSubscribers.remove(client);
             for (Conn c : new ArrayList<>(conns.values())) {
+                if (client != null && c.owner != client) continue;
+                c.owner = null; // nobody to tell
                 if (c.gatt != null) c.gatt.disconnect();
                 finish(c, 0);
             }
@@ -116,7 +121,7 @@ final class GattProxy {
     }
 
     /** One request from Home Assistant. */
-    void handle(int type, byte[] msg) { h.post(() -> dispatch(type, msg)); }
+    void handle(int type, byte[] msg, Object from) { h.post(() -> { requester = from; dispatch(type, msg); requester = null; }); }
 
     private void dispatch(int type, byte[] m) {
         long addr = Proto.field(m, 1, 0);
@@ -133,28 +138,28 @@ final class GattProxy {
                 }
                 return;
             case SUB_FREE:
-                freeSubscribed = true;
+                freeSubscribers.add(requester);
                 sendFree();
                 return;
             case GET_SERVICES:
-                if (c == null || !c.ready) { error(addr, 0, NOT_CONNECTED); return; }
+                if (c == null || !c.ready) { error(requester, addr, 0, NOT_CONNECTED); return; }
                 for (BluetoothGattService s : c.gatt.getServices())
-                    send(SERVICES_RESP, new Proto().uintForced(1, addr).bytes(2, service(c, s)).toBytes());
-                send(SERVICES_DONE, new Proto().uintForced(1, addr).toBytes());
+                    send(requester, SERVICES_RESP, new Proto().uintForced(1, addr).bytes(2, service(c, s)).toBytes());
+                send(requester, SERVICES_DONE, new Proto().uintForced(1, addr).toBytes());
                 return;
             case NOTIFY: {
-                if (c == null || !c.ready) { error(addr, handle, NOT_CONNECTED); return; }
+                if (c == null || !c.ready) { error(requester, addr, handle, NOT_CONNECTED); return; }
                 BluetoothGattCharacteristic ch = c.chars.get(handle);
-                if (ch == null) { error(addr, handle, BAD_HANDLE); return; }
+                if (ch == null) { error(requester, addr, handle, BAD_HANDLE); return; }
                 // only the local registration: Home Assistant writes the CCCD itself
                 boolean enable = Proto.field(m, 3, 0) != 0;
                 if (c.gatt.setCharacteristicNotification(ch, enable))
-                    send(NOTIFY_RESP, new Proto().uintForced(1, addr).uintForced(2, handle).toBytes());
-                else error(addr, handle, GATT_ERROR);
+                    send(requester, NOTIFY_RESP, new Proto().uintForced(1, addr).uintForced(2, handle).toBytes());
+                else error(requester, addr, handle, GATT_ERROR);
                 return;
             }
             case READ: case WRITE: case READ_DESC: case WRITE_DESC:
-                if (c == null || !c.ready) { error(addr, handle, NOT_CONNECTED); return; }
+                if (c == null || !c.ready) { error(requester, addr, handle, NOT_CONNECTED); return; }
                 enqueue(c, new Op(type, handle, m));
         }
     }
@@ -171,21 +176,22 @@ final class GattProxy {
         final Map<Integer, BluetoothGattDescriptor> descs = new HashMap<>();
         final ArrayDeque<Op> queue = new ArrayDeque<>();
         Op current;
+        Object owner;
 
-        Conn(long addr) { this.addr = addr; this.mac = mac(addr); }
+        Conn(long addr, Object owner) { this.addr = addr; this.mac = mac(addr); this.owner = owner; }
     }
 
     private void connect(long addr) {
         Conn c = conns.get(addr);
         if (c != null) {
-            if (c.ready) sendConn(addr, true, c.mtu, 0);
+            if (c.ready) sendConn(requester, addr, true, c.mtu, 0);
             return; // still connecting: the answer comes when it is done
         }
-        if (conns.size() >= LIMIT) { sendConn(addr, false, 0, NO_RESOURCES); return; }
+        if (conns.size() >= LIMIT) { sendConn(requester, addr, false, 0, NO_RESOURCES); return; }
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
-        if (ad == null || !ad.isEnabled()) { sendConn(addr, false, 0, GATT_ERROR); return; }
-        c = new Conn(addr);
+        if (ad == null || !ad.isEnabled()) { sendConn(requester, addr, false, 0, GATT_ERROR); return; }
+        c = new Conn(addr, requester);
         conns.put(addr, c);
         sendFree();
         final Conn cc = c;
@@ -202,7 +208,7 @@ final class GattProxy {
 
     private void disconnect(long addr) {
         Conn c = conns.get(addr);
-        if (c == null) { sendConn(addr, false, 0, 0); return; }
+        if (c == null) { sendConn(requester, addr, false, 0, 0); return; }
         if (!c.connected || c.gatt == null) { if (c.gatt != null) c.gatt.disconnect(); finish(c, 0); return; }
         c.gatt.disconnect(); // finish() runs from the callback
         h.postDelayed(() -> { if (conns.get(addr) == c) finish(c, 0); }, 5000);
@@ -213,11 +219,11 @@ final class GattProxy {
         if (conns.get(c.addr) != c) return;
         conns.remove(c.addr);
         try { if (c.gatt != null) c.gatt.close(); } catch (Exception ignored) { }
-        if (c.current != null) error(c.addr, c.current.handle, NOT_CONNECTED);
-        for (Op o : c.queue) error(c.addr, o.handle, NOT_CONNECTED);
+        if (c.current != null) error(c.owner, c.addr, c.current.handle, NOT_CONNECTED);
+        for (Op o : c.queue) error(c.owner, c.addr, o.handle, NOT_CONNECTED);
         c.queue.clear();
         c.current = null;
-        sendConn(c.addr, false, 0, status);
+        sendConn(c.owner, c.addr, false, 0, status);
         sendFree();
         Log.i(PanelService.TAG, "gatt: " + c.mac + " closed (" + status + ")");
     }
@@ -247,7 +253,7 @@ final class GattProxy {
                     if (status != BluetoothGatt.GATT_SUCCESS) { g.disconnect(); finish(c, status); return; }
                     index(c);
                     c.ready = true;
-                    sendConn(c.addr, true, c.mtu, 0);
+                    sendConn(c.owner, c.addr, true, c.mtu, 0);
                     Log.i(PanelService.TAG, "gatt: " + c.mac + " ready, " + g.getServices().size() + " services, mtu " + c.mtu);
                 });
             }
@@ -273,7 +279,7 @@ final class GattProxy {
             @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic ch) {
                 final byte[] v = ch.getValue();
                 final int handle = ch.getInstanceId();
-                h.post(() -> send(NOTIFY_DATA, new Proto().uintForced(1, c.addr).uintForced(2, handle)
+                h.post(() -> send(c.owner, NOTIFY_DATA, new Proto().uintForced(1, c.addr).uintForced(2, handle)
                         .bytes(3, v == null ? new byte[0] : v).toBytes()));
             }
         };
@@ -303,6 +309,7 @@ final class GattProxy {
         final int type, handle;
         final byte[] msg;
         Runnable timeout;
+        long started;
 
         Op(int type, int handle, byte[] msg) { this.type = type; this.handle = handle; this.msg = msg; }
     }
@@ -317,17 +324,25 @@ final class GattProxy {
             Op op = c.queue.poll();
             if (start(c, op)) {
                 c.current = op;
-                op.timeout = () -> {
+                op.started = android.os.SystemClock.uptimeMillis();
+                op.timeout = new Runnable() { @Override public void run() {
                     if (c.current != op) return;
+                    // Android is pairing (a "pair with...?" notification waits on the panel): give
+                    // someone time to accept it before giving up.
+                    if (c.gatt != null && c.gatt.getDevice().getBondState() == BluetoothDevice.BOND_BONDING
+                            && android.os.SystemClock.uptimeMillis() - op.started < BONDING_MAX_MS) {
+                        h.postDelayed(this, 2000);
+                        return;
+                    }
                     // No answer: Android keeps the link "busy" (an operation it is retrying with
                     // authentication, say) and refuses everything after it. Report the error and drop
                     // the connection, so Home Assistant can connect again cleanly.
                     Log.w(PanelService.TAG, "gatt: " + c.mac + " op " + op.type + " on " + op.handle + " timed out, disconnecting");
-                    error(c.addr, op.handle, GATT_ERROR);
+                    error(c.owner, c.addr, op.handle, GATT_ERROR);
                     c.current = null;
                     if (c.gatt != null) c.gatt.disconnect();
                     h.postDelayed(() -> { if (conns.get(c.addr) == c) finish(c, GATT_ERROR); }, 3000);
-                };
+                } };
                 h.postDelayed(op.timeout, OP_TIMEOUT_MS);
             }
         }
@@ -340,13 +355,13 @@ final class GattProxy {
         switch (op.type) {
             case READ: {
                 BluetoothGattCharacteristic ch = c.chars.get(op.handle);
-                if (ch == null) { error(c.addr, op.handle, BAD_HANDLE); return false; }
+                if (ch == null) { error(c.owner, c.addr, op.handle, BAD_HANDLE); return false; }
                 ok = g.readCharacteristic(ch);
                 break;
             }
             case WRITE: {
                 BluetoothGattCharacteristic ch = c.chars.get(op.handle);
-                if (ch == null) { error(c.addr, op.handle, BAD_HANDLE); return false; }
+                if (ch == null) { error(c.owner, c.addr, op.handle, BAD_HANDLE); return false; }
                 boolean response = Proto.field(op.msg, 3, 0) != 0;
                 ch.setWriteType(response ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                         : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
@@ -356,13 +371,13 @@ final class GattProxy {
             }
             case READ_DESC: {
                 BluetoothGattDescriptor d = c.descs.get(op.handle);
-                if (d == null) { error(c.addr, op.handle, BAD_HANDLE); return false; }
+                if (d == null) { error(c.owner, c.addr, op.handle, BAD_HANDLE); return false; }
                 ok = g.readDescriptor(d);
                 break;
             }
             case WRITE_DESC: {
                 BluetoothGattDescriptor d = c.descs.get(op.handle);
-                if (d == null) { error(c.addr, op.handle, BAD_HANDLE); return false; }
+                if (d == null) { error(c.owner, c.addr, op.handle, BAD_HANDLE); return false; }
                 d.setValue(Proto.bytesField(op.msg, 3));
                 ok = g.writeDescriptor(d);
                 break;
@@ -372,7 +387,7 @@ final class GattProxy {
         }
         if (!ok) {
             Log.w(PanelService.TAG, "gatt: " + c.mac + " op " + op.type + " on " + op.handle + " refused by Android");
-            error(c.addr, op.handle, GATT_ERROR);
+            error(c.owner, c.addr, op.handle, GATT_ERROR);
         }
         return ok;
     }
@@ -384,13 +399,13 @@ final class GattProxy {
         c.current = null;
         if (status != BluetoothGatt.GATT_SUCCESS) {
             Log.w(PanelService.TAG, "gatt: " + c.mac + " op " + type + " on " + op.handle + " status " + status);
-            error(c.addr, op.handle, status);
+            error(c.owner, c.addr, op.handle, status);
         }
         else if (type == READ || type == READ_DESC)
-            send(READ_RESP, new Proto().uintForced(1, c.addr).uintForced(2, op.handle)
+            send(c.owner, READ_RESP, new Proto().uintForced(1, c.addr).uintForced(2, op.handle)
                     .bytes(3, value == null ? new byte[0] : value).toBytes());
         else if (type == WRITE_DESC || Proto.field(op.msg, 3, 0) != 0) // writes without response: no answer
-            send(WRITE_RESP, new Proto().uintForced(1, c.addr).uintForced(2, op.handle).toBytes());
+            send(c.owner, WRITE_RESP, new Proto().uintForced(1, c.addr).uintForced(2, op.handle).toBytes());
         next(c);
     }
 
@@ -398,15 +413,15 @@ final class GattProxy {
 
     private void pair(long addr) {
         BluetoothDevice d = device(addr);
-        if (d == null) { send(PAIR_RESP, new Proto().uintForced(1, addr).uint(3, GATT_ERROR).toBytes()); return; }
+        if (d == null) { send(requester, PAIR_RESP, new Proto().uintForced(1, addr).uint(3, GATT_ERROR).toBytes()); return; }
         if (d.getBondState() == BluetoothDevice.BOND_BONDED) {
-            send(PAIR_RESP, new Proto().uintForced(1, addr).bool(2, true).toBytes());
+            send(requester, PAIR_RESP, new Proto().uintForced(1, addr).bool(2, true).toBytes());
             return;
         }
-        pairing.put(addr, true);
+        pairing.put(addr, requester);
         if (!d.createBond()) {
             pairing.remove(addr);
-            send(PAIR_RESP, new Proto().uintForced(1, addr).uint(3, GATT_ERROR).toBytes());
+            send(requester, PAIR_RESP, new Proto().uintForced(1, addr).uint(3, GATT_ERROR).toBytes());
         }
     }
 
@@ -420,7 +435,7 @@ final class GattProxy {
                 ok = (Boolean) m.invoke(d);
             } catch (Exception e) { Log.w(PanelService.TAG, "removeBond", e); }
         }
-        send(UNPAIR_RESP, new Proto().uintForced(1, addr).bool(2, ok).uint(3, ok ? 0 : GATT_ERROR).toBytes());
+        send(requester, UNPAIR_RESP, new Proto().uintForced(1, addr).bool(2, ok).uint(3, ok ? 0 : GATT_ERROR).toBytes());
     }
 
     private void clearCache(long addr) {
@@ -432,7 +447,7 @@ final class GattProxy {
                 ok = (Boolean) m.invoke(c.gatt);
             } catch (Exception e) { ok = false; Log.w(PanelService.TAG, "gatt refresh", e); }
         }
-        send(CLEAR_RESP, new Proto().uintForced(1, addr).bool(2, ok).uint(3, ok ? 0 : GATT_ERROR).toBytes());
+        send(requester, CLEAR_RESP, new Proto().uintForced(1, addr).bool(2, ok).uint(3, ok ? 0 : GATT_ERROR).toBytes());
     }
 
     // ---------------------------------------------------------------- messages
@@ -453,25 +468,26 @@ final class GattProxy {
         return p.toBytes();
     }
 
-    private void sendConn(long addr, boolean connected, int mtu, int error) {
-        send(CONN_RESP, new Proto().uintForced(1, addr).bool(2, connected).uint(3, mtu).uint(4, error).toBytes());
+    private void sendConn(Object to, long addr, boolean connected, int mtu, int error) {
+        send(to, CONN_RESP, new Proto().uintForced(1, addr).bool(2, connected).uint(3, mtu).uint(4, error).toBytes());
     }
 
     private void sendFree() {
-        if (!freeSubscribed) return;
+        if (freeSubscribers.isEmpty()) return;
         long[] allocated = new long[conns.size()];
         int i = 0;
         for (long a : conns.keySet()) allocated[i++] = a;
         Proto p = new Proto().uint(1, LIMIT - conns.size()).uint(2, LIMIT);
         if (allocated.length > 0) p.packed(3, allocated);
-        send(FREE_RESP, p.toBytes());
+        byte[] b = p.toBytes();
+        for (Object to : freeSubscribers) send(to, FREE_RESP, b);
     }
 
-    private void error(long addr, int handle, int code) {
-        send(ERROR_RESP, new Proto().uintForced(1, addr).uintForced(2, Math.max(0, handle)).uint(3, code).toBytes());
+    private void error(Object to, long addr, int handle, int code) {
+        send(to, ERROR_RESP, new Proto().uintForced(1, addr).uintForced(2, Math.max(0, handle)).uint(3, code).toBytes());
     }
 
-    private void send(int type, byte[] payload) { out.send(type, payload); }
+    private void send(Object to, int type, byte[] payload) { if (to != null) out.send(to, type, payload); }
 
     // ---------------------------------------------------------------- helpers
 

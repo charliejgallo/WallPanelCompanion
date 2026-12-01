@@ -12,6 +12,7 @@
  * Service UUID 7a5e0000-5d8e-4c1b-9e2a-3f6b8c1d2e4f; characteristics 7a5e000N-...
  * Advertises as "WallPanel-GATT-Test". Everything it does is logged on the serial console.
  */
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -47,6 +48,7 @@ static uint16_t conn = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t echo_buf[244];
 static uint16_t echo_len;
 static uint32_t wnr_count, counter;
+static bool notify_on, indicate_on;  // what the peer subscribed to
 
 static void advertise(void);
 
@@ -138,9 +140,12 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
         case BLE_GAP_EVENT_DISCONNECT:
             ESP_LOGI(TAG, "disconnected, reason 0x%x", event->disconnect.reason);
             conn = BLE_HS_CONN_HANDLE_NONE;
+            notify_on = indicate_on = false;
             advertise();
             return 0;
         case BLE_GAP_EVENT_SUBSCRIBE:
+            if (event->subscribe.attr_handle == notify_handle) notify_on = event->subscribe.cur_notify;
+            if (event->subscribe.attr_handle == indicate_handle) indicate_on = event->subscribe.cur_indicate;
             ESP_LOGI(TAG, "subscribe handle %u: notify %d, indicate %d", event->subscribe.attr_handle,
                      event->subscribe.cur_notify, event->subscribe.cur_indicate);
             return 0;
@@ -205,9 +210,11 @@ static void tick_task(void *param) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         counter++;
+        // Only what the peer subscribed to: NimBLE sends one indication at a time and a pending
+        // update on a characteristic nobody indicates can hold the queue.
         if (conn != BLE_HS_CONN_HANDLE_NONE) {
-            ble_gatts_chr_updated(notify_handle);    // sent to peers that enabled notifications
-            ble_gatts_chr_updated(indicate_handle);  // and indications
+            if (notify_on) ble_gatts_chr_updated(notify_handle);
+            if (indicate_on) ble_gatts_chr_updated(indicate_handle);
         }
     }
 }

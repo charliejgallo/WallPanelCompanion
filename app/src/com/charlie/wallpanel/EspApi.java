@@ -67,7 +67,7 @@ final class EspApi {
         this.mac = mac; this.btMac = btMac; this.model = model; this.l = l;
         this.psk = psk;
         this.allowPlain = psk == null || allowPlain;
-        this.gatt = active ? new GattProxy(ctx, this::broadcast) : null;
+        this.gatt = active ? new GattProxy(ctx, (to, type, payload) -> ((Client) to).send(type, payload)) : null;
     }
 
     void start() {
@@ -116,10 +116,6 @@ final class EspApi {
         for (Client c : clients) if (c.bleSubscribed) c.send(BLE_RAW_ADVS, payload);
     }
 
-    /** GATT answers and notifications go to every client past the hello (in practice: Home Assistant). */
-    private void broadcast(int type, byte[] payload) {
-        for (Client c : clients) if (c.ready) c.send(type, payload);
-    }
 
     private void acceptLoop() {
         while (running) {
@@ -342,7 +338,7 @@ final class EspApi {
                     return false;
                 default:
                     if (gatt != null && type >= GattProxy.DEVICE_REQ && type <= GattProxy.CLEAR_RESP)
-                        gatt.handle(type, msg);
+                        gatt.handle(type, msg, this);
                     return true; // subscribe states/logs/services/HA states, ping responses...: nothing to do
             }
         }
@@ -391,7 +387,7 @@ final class EspApi {
             try { s.close(); } catch (IOException ignored) { }
             if (clients.remove(this)) {
                 l.onApiState(clients.isEmpty() ? "listening on " + port : "client " + clientsDescription());
-                if (clients.isEmpty() && gatt != null) gatt.disconnectAll();
+                if (gatt != null) gatt.clientGone(this);
             }
         }
     }
