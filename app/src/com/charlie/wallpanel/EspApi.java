@@ -101,6 +101,8 @@ final class EspApi {
 
     String gattDescription() { return gatt == null ? "off" : gatt.describe(); }
 
+    void setGattLimit(int n) { if (gatt != null) gatt.setLimit(n); }
+
     private int features() {
         int f = PASSIVE_SCAN | RAW_ADVERTISEMENTS;
         if (gatt != null) f |= ACTIVE_CONNECTIONS | REMOTE_CACHING | PAIRING | CACHE_CLEARING;

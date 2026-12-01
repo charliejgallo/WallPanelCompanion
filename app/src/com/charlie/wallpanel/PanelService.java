@@ -353,6 +353,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             apiKeyState = state;
             api.start();
         }
+        api.setGattLimit(cfg.i(Cfg.BLE_MAX));
         ble.start();
     }
 
@@ -477,6 +478,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             number(m, dev, Cfg.DIM, cfg.tr("Dimmed brightness", "Brillo atenuado"), null, 0, 255, 1, "mdi:brightness-4");
             number(m, dev, Cfg.MOTION_PCT, cfg.tr("Motion threshold", "Umbral de movimiento"), "%", 1, 90, 1, "mdi:tune");
             number(m, dev, Cfg.MOTION_WAKE, cfg.tr("On after motion", "Encendida por movimiento"), "s", 2, 600, 1, "mdi:walk");
+            number(m, dev, Cfg.BLE_MAX, cfg.tr("Bluetooth connections at once", "Conexiones Bluetooth simultáneas"), null, 1, 7, 1, "mdi:bluetooth-settings");
             number(m, dev, Cfg.SHIELD_ALPHA, cfg.tr("Extra darkening", "Oscurecimiento extra"), null, 0, 230, 5, "mdi:circle-half-full");
 
             if (leds != null) {
@@ -585,7 +587,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
 
     void publishAll() {
         publishScreen();
-        for (String k : new String[]{Cfg.TIMEOUT, Cfg.DIM, Cfg.MOTION_PCT, Cfg.MOTION_WAKE, Cfg.SHIELD_ALPHA, Cfg.BRIGHT})
+        for (String k : new String[]{Cfg.TIMEOUT, Cfg.DIM, Cfg.MOTION_PCT, Cfg.MOTION_WAKE, Cfg.SHIELD_ALPHA, Cfg.BRIGHT, Cfg.BLE_MAX})
             pub(k + "/state", String.valueOf(cfg.i(k)));
         pub("motion_enabled/state", cfg.i(Cfg.MOTION_ON) == 1 ? "ON" : "OFF");
         pub("ble_enabled/state", cfg.i(Cfg.BLE_ON) == 1 ? "ON" : "OFF");
@@ -623,7 +625,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         w.println("mqtt=" + mqttState);
         w.println("ble=" + ble.state + " adverts/min=" + ble.perMinute() + " api=" + apiState
                 + (api != null ? " clients=" + api.clientsDescription() : ""));
-        w.println("ble_active=" + cfg.i(Cfg.BLE_ACTIVE) + " gatt=" + (api != null ? api.gattDescription() : "off")
+        w.println("ble_active=" + cfg.i(Cfg.BLE_ACTIVE) + " max=" + cfg.i(Cfg.BLE_MAX) + " gatt=" + (api != null ? api.gattDescription() : "off")
                 + " encryption=" + (api != null && api.encrypted() ? "noise" + (cfg.i(Cfg.API_PLAIN) == 1 ? "+plaintext" : "") : "off"));
         if (!cfg.s(Cfg.API_KEY).isEmpty()) w.println("api_key=" + cfg.s(Cfg.API_KEY));
         w.println("overlay=" + Settings.canDrawOverlays(this) + " settings=" + Settings.System.canWrite(this)

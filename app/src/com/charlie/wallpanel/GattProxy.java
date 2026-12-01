@@ -41,7 +41,7 @@ final class GattProxy {
     /** `to` is the API client a message is for (the one that opened the connection). */
     interface Out { void send(Object to, int type, byte[] payload); }
 
-    static final int LIMIT = 3;
+    private volatile int limit = 3;
     // api.proto message ids
     static final int DEVICE_REQ = 68, CONN_RESP = 69, GET_SERVICES = 70, SERVICES_RESP = 71, SERVICES_DONE = 72,
             READ = 73, READ_RESP = 74, WRITE = 75, READ_DESC = 76, WRITE_DESC = 77, NOTIFY = 78, NOTIFY_DATA = 79,
@@ -88,6 +88,15 @@ final class GattProxy {
     }
 
     int connections() { return conns.size(); }
+
+    /** Connections at once. Home Assistant learns it from the free-slots message, at once. */
+    void setLimit(int n) {
+        h.post(() -> {
+            if (n == limit) return;
+            limit = n;
+            sendFree();
+        });
+    }
 
     String describe() {
         StringBuilder s = new StringBuilder();
@@ -187,7 +196,7 @@ final class GattProxy {
             if (c.ready) sendConn(requester, addr, true, c.mtu, 0);
             return; // still connecting: the answer comes when it is done
         }
-        if (conns.size() >= LIMIT) { sendConn(requester, addr, false, 0, NO_RESOURCES); return; }
+        if (conns.size() >= limit) { sendConn(requester, addr, false, 0, NO_RESOURCES); return; }
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
         if (ad == null || !ad.isEnabled()) { sendConn(requester, addr, false, 0, GATT_ERROR); return; }
@@ -477,7 +486,7 @@ final class GattProxy {
         long[] allocated = new long[conns.size()];
         int i = 0;
         for (long a : conns.keySet()) allocated[i++] = a;
-        Proto p = new Proto().uint(1, LIMIT - conns.size()).uint(2, LIMIT);
+        Proto p = new Proto().uint(1, Math.max(0, limit - conns.size())).uint(2, limit);
         if (allocated.length > 0) p.packed(3, allocated);
         byte[] b = p.toBytes();
         for (Object to : freeSubscribers) send(to, FREE_RESP, b);

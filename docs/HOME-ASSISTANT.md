@@ -72,8 +72,14 @@ ESPHome*, the panel's IP, port 6053.
 With **Bluetooth active connections** on (a switch in the MQTT device, or `ble_active`), Home
 Assistant can also *connect* to devices through the panel, for the integrations that need it
 (locks, some thermostats and meters, SwitchBot commands): connect, read, write with and without
-response, notifications and indications, descriptors, pairing and cache clearing, up to three
-devices at a time. Switching it restarts the API server, so Home Assistant reconnects and sees the
+response, notifications and indications, descriptors, pairing and cache clearing, three devices at
+a time by default (*Bluetooth connections at once*, `ble_max_connections`, 1 to 7: Android's
+Bluetooth stack allows seven links). Home Assistant sees a change at once, in the free-slots
+message.
+
+With five devices connected at once on the test panel (an ESP32-C3, a Xiaomi thermometer, an
+ESP32-P4 board, another ESP32 and an LD2410 radar), reads on the first one kept a median of
+85-120 ms and no errors, as with one. Six and seven were not tried, for want of devices. Switching it restarts the API server, so Home Assistant reconnects and sees the
 new capabilities. It starts off.
 
 How it maps onto Android, and what that costs:
@@ -126,4 +132,6 @@ The key travels only in that `dumpsys` output and the app's settings screen, nev
   because Android remembers each device's address type from the scan.
 - The scan is restarted every 25 minutes, because Android quietly downgrades a scan that runs for
   30 minutes.
-- The panel's Broadcom radio is modest: three connections at once is the limit offered.
+- Each connection takes radio time from scanning. On the test panel five connections made no
+  measurable difference to reads, but how many advertisements still get through depends on the
+  connected devices' intervals: if sensors start reporting late, lower the limit.

@@ -46,6 +46,7 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `camera_size` | `320x240` | camera stream size (`WxH`) |
 | `ble_enabled`, `api_port` | 1, 6053 | Bluetooth proxy |
 | `ble_active` | 0 | active connections (GATT) through the proxy |
+| `ble_max_connections` | 3 | GATT connections at once, 1 to 7 |
 | `api_key`, `api_plaintext` | -, 0 | Noise key in base64 (empty = no encryption); with a key, also accept plaintext |
 | `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass` | -, 1883 | broker |
 | `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |
