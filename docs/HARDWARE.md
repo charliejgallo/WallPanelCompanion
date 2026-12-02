@@ -43,6 +43,33 @@ files are mode 777, and with SELinux permissive any app can write them.
 
 The driver also has `adw_1B0` and `adw_1B1` (gpio-40/41, outputs, low): unknown, left alone.
 
+## Never install incrementally
+
+Android 11 can install an app *incrementally*: the APK is mounted from Incremental FS (`incfs`)
+under `/data/incremental/` and streamed in as it is used. `adb install` does it on its own when a
+v4 signature (`app.apk.idsig`, which `apksigner` writes by default) sits next to the APK. The app
+installs and runs normally, but at the next boot this panel's kernel panics remounting it
+(`incfs_kill_sb`, a NULL pointer, 12 seconds in) and the panel loops on the boot logo forever:
+
+```
+incfs: Error accessing: /data/incremental/MT_data_app_vmdl128/backing_store.
+Unable to handle kernel NULL pointer dereference at virtual address 0000000000000010
+pc : incfs_kill_sb+0x14/0x40
+Kernel panic - not syncing: Fatal exception
+```
+
+Install with `adb install --no-incremental` (`tools/install.sh` does), and reboot once after
+installing anything over adb. The panic is kept in
+`/sys/fs/pstore/dmesg-ramoops-0` across the reboot.
+
+A panel already caught in the loop has nothing reachable over the network, and Recovery's menu
+wants volume keys the panel does not have. What worked: Rockchip's **Loader mode** over the USB-C
+port (reached with the *restart* pinhole held at power-on; the Mac only saw the panel through a
+USB-A to USB-C cable) and [`rkdeveloptool`](https://github.com/rockchip-linux/rkdeveloptool),
+to write a wipe request into the `misc` partition (an AOSP `bootloader_message` at offset 0:
+`boot-recovery`, then `recovery\n--wipe_data\n` at byte 64) and reboot with `rkdeveloptool rd`.
+Recovery wipes userdata on its own and the panel boots clean, with adb open again.
+
 ## Partitions
 
 `uboot trust misc dtbo vbmeta boot recovery backup cache metadata baseparameter security super

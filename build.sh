@@ -30,5 +30,7 @@ $BT/zipalign -f -p 4 build/base.apk build/aligned.apk
 
 [[ -f $KS ]] || keytool -genkeypair -keystore $KS -storepass $KS_PASS -keypass $KS_PASS \
   -alias wallpanel -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=Wall Panel Companion" >/dev/null
-$BT/apksigner sign --ks $KS --ks-pass pass:$KS_PASS --out dist/wallpanel-$VER.apk build/aligned.apk
+# No v4 signature: with a .idsig next to the APK, adb installs incrementally (incfs), and this
+# panel's kernel panics remounting incfs at boot (docs/HARDWARE.md).
+$BT/apksigner sign --v4-signing-enabled false --ks $KS --ks-pass pass:$KS_PASS --out dist/wallpanel-$VER.apk build/aligned.apk
 echo "built dist/wallpanel-$VER.apk ($(stat -f %z dist/wallpanel-$VER.apk) bytes)"

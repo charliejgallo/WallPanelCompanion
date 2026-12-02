@@ -26,6 +26,10 @@ with it), and leaving battery optimisation. Then it starts the service through `
 because Android 11 only lets a service use the camera and location when it was started from the
 foreground. At boot, `BootReceiver` does the same.
 
+It installs with `--no-incremental`, and `build.sh` signs without a v4 signature: an incremental
+install sends this panel into a boot loop at the next reboot ([HARDWARE.md](HARDWARE.md#never-install-incrementally)).
+Installing by hand, do the same: `adb install --no-incremental -r wallpanel.apk`.
+
 ## Settings from adb
 
 Every setting is an extra for the service (`--ei` for numbers, `--es` for text):

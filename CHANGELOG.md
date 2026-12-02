@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed a boot loop.** `build.sh` wrote a v4 signature (`.idsig`) next to the APK, so `adb install`
+  installed incrementally (incfs), and this panel's kernel panics remounting incfs at boot: the
+  next reboot looped on the boot logo. `build.sh` no longer signs v4 and `tools/install.sh`
+  installs with `--no-incremental`. The release APKs were never affected (no `.idsig` was
+  published). How the test panel was rescued: docs/HARDWARE.md.
+
 ## 0.7.0 — 2026-12-01
 
 - **Network adb** from Home Assistant: a switch, and it switches itself off after *Network adb off
