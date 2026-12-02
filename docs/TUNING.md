@@ -45,6 +45,16 @@ done
 
 Leave Google Play services: the Companion app's push notifications go through it.
 
+Better still, uninstall what a wall panel does not need: fewer apps is also what makes a
+permissive SELinux tolerable ([SECURITY.md](SECURITY.md)). The test panel kept only the Companion
+app, Wall Panel Companion and Google's (Play Store, Play services, the package verifier); Spotify,
+YouTube, VLC, an SSH client, a VPN, the router's app and the vendor's LED app (Xblight, which
+Wall Panel Companion replaces) went, 1.3 GB with their data:
+
+```bash
+for p in com.spotify.music com.google.android.youtube org.videolan.vlc; do adb shell pm uninstall $p; done
+```
+
 ## Animations
 
 ```bash
