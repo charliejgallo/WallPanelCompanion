@@ -47,6 +47,7 @@ Names follow the panel's language, English or Spanish (`lang` forces one).
 | **BLE advertisements** | sensor, diagnostic | Heard in the last minute. |
 | **SoC temperature**, **Free RAM**, **Free storage**, **CPU load**, **Up since** | sensors, diagnostic | Every minute. |
 | **Dashboard in front** | binary sensor, diagnostic | Whether the dashboard app is on screen. |
+| **Network adb**, **Network adb off after** | switch, number (min), config | [SECURITY.md](SECURITY.md) |
 
 ## Recipes
 

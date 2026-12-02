@@ -39,12 +39,13 @@ final class Cfg {
     static final String NAME = "device_name";
     static final String HOME_PKG = "home_package";      // the dashboard app
     static final String CAMERA_SIZE = "camera_size";   // "WxH" (falls back to the smallest)
+    static final String ADB_MINUTES = "adb_minutes";     // network adb switches itself off after this
     static final String DIM_MODE = "dim_mode";         // "dim" or "off": what the panel does with nobody around
     static final String LANG = "lang";                  // "", "en" or "es" ("" = the tablet's language)
     static final String ID_PREFIX = "id_prefix";        // MQTT topics and unique ids
 
     static final String[] INTS = {TIMEOUT, BRIGHT, DIM, SHIELD_ALPHA, MOTION_ON, MOTION_PCT,
-            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS};
+            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS, ADB_MINUTES};
     static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE, DIM_MODE};
 
     static int def(String k) {
@@ -64,6 +65,7 @@ final class Cfg {
             case RTSP_PORT: return 8554;
             case RTSP_KBPS: return 2000;
             case RTSP_FPS: return 8; // what the sensor gives at full resolution
+            case ADB_MINUTES: return 120;
             case API_PORT: return 6053;
             case MQTT_PORT: return 1883;
         }
@@ -75,6 +77,7 @@ final class Cfg {
             case TIMEOUT: return 5;
             case BRIGHT: case MOTION_PCT: case FPS: case API_PORT: case MQTT_PORT: case BLE_MAX: case RTSP_PORT: case RTSP_FPS: return 1;
             case RTSP_KBPS: return 200;
+            case ADB_MINUTES: return 15;
             case MOTION_WAKE: return 2;
             case CELL_DELTA: return 3;
         }
@@ -95,6 +98,7 @@ final class Cfg {
             case RTSP_KBPS: return 8000;
             case RTSP_FPS: return 30;
             case RTSP_ON: return 1;
+            case ADB_MINUTES: return 1440;
             case API_PORT: case MQTT_PORT: return 65535;
         }
         return Integer.MAX_VALUE;

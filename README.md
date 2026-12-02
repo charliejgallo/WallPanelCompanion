@@ -26,6 +26,8 @@ launcher; this app runs beside it and does what the panel itself does badly or n
   that go back to what the strips were doing.
 - **It looks after itself**: temperature, memory, storage and load as sensors, and a watchdog that
   brings the dashboard back if the Companion app closes or another app is left open.
+- **It closes the door the firmware leaves open** ([SECURITY.md](docs/SECURITY.md)): network adb,
+  root with no password on these panels, stays off and is opened from Home Assistant when needed.
 
 Everything is set from Home Assistant ([HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md)), by MQTT
 discovery and the ESPHome integration. The app is under 90 KB, has no dependencies, needs no root,
@@ -65,6 +67,7 @@ to stop in the background, and what the hardware really has.
 | [CAMERA.md](docs/CAMERA.md) | The camera over RTSP for Frigate, measured. |
 | [SPEAKER.md](docs/SPEAKER.md) | The media player and *Say*. |
 | [LEDS.md](docs/LEDS.md) | The side strips: colours, effects, notifications. |
+| [SECURITY.md](docs/SECURITY.md) | Network adb off and opened from Home Assistant, SELinux, what is encrypted. |
 | [BUILDING.md](docs/BUILDING.md) | Building without Gradle, installing, every setting from adb, `dumpsys` status, the code. |
 
 [test/](test) holds a GATT test server for an ESP32 and the script that checks the Bluetooth proxy

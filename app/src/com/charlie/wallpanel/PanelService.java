@@ -121,6 +121,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if ("dim".equals(cmd)) dim();
         if ("wake".equals(cmd)) wake(cfg.i(Cfg.TIMEOUT));
         if ("gen_api_key".equals(cmd)) newApiKey();
+        if ("adb_off".equals(cmd)) setAdb(false);
+        if ("adb_on".equals(cmd)) setAdb(true);
+        // a safe test: off now, back on by itself after a minute
+        if ("adb_pause".equals(cmd) && setAdb(false)) h.postDelayed(() -> setAdb(true), 60_000);
         // the same as the MQTT commands, for adb and for panels without MQTT
         for (String k : new String[]{"say", "navigate", "go_home"}) {
             String v = intent.getStringExtra(k);
@@ -179,7 +183,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             long now = SystemClock.uptimeMillis();
             if (!dimmed && now >= deadline) dim();
             if (motionOn && now >= motionOffAt) { motionOn = false; pub("motion", "OFF"); }
-            if (now - lastWatch > 30_000) { lastWatch = now; watchdog(now); }
+            if (now - lastWatch > 30_000) { lastWatch = now; watchdog(now); adbWatch(now); }
             h.postDelayed(this, 250);
         }
     };
@@ -268,6 +272,43 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             Log.i(TAG, "watchdog: " + fg + " in front, back to the dashboard");
             returnHome();
         }
+    }
+
+    // ---------------------------------------------------------------- network adb
+
+    /**
+     * Network adb (no authorization and root on this firmware) stays off, and is switched on from
+     * Home Assistant when needed: it then switches itself off after ADB_MINUTES, whoever switched
+     * it on (Home Assistant, or Developer options on the panel). Needs WRITE_SECURE_SETTINGS.
+     */
+    private long adbOffAt;
+    private boolean adbWasOn;
+
+    boolean adbOn() {
+        return Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1;
+    }
+
+    /** False when the app may not change it (WRITE_SECURE_SETTINGS not granted). */
+    boolean setAdb(boolean on) {
+        try {
+            Settings.Global.putInt(getContentResolver(), Settings.Global.ADB_ENABLED, on ? 1 : 0);
+        } catch (SecurityException e) {
+            Log.w(TAG, "adb: WRITE_SECURE_SETTINGS not granted");
+            return false;
+        }
+        adbWasOn = on;
+        adbOffAt = on ? SystemClock.uptimeMillis() + cfg.i(Cfg.ADB_MINUTES) * 60_000L : 0;
+        Log.i(TAG, "adb " + (on ? "on for " + cfg.i(Cfg.ADB_MINUTES) + " min" : "off"));
+        pub("adb/state", on ? "ON" : "OFF");
+        return true;
+    }
+
+    private void adbWatch(long now) {
+        boolean on = adbOn();
+        if (on && !adbWasOn) adbOffAt = now + cfg.i(Cfg.ADB_MINUTES) * 60_000L; // switched on elsewhere
+        if (on != adbWasOn) pub("adb/state", on ? "ON" : "OFF");
+        adbWasOn = on;
+        if (on && adbOffAt > 0 && now >= adbOffAt) setAdb(false);
     }
 
     /** Opens a view of the dashboard (Home Assistant's deep link) and wakes the screen. */
@@ -628,6 +669,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("cmd_t", base + "/ble_active/set").put("stat_t", base + "/ble_active/state")
                     .put("ent_cat", "config").toString(), true);
 
+            m.publish(p + "switch/" + uid("adb") + "/config", entity(dev, "adb", cfg.tr("Network adb", "ADB por red"), "mdi:console-network")
+                    .put("cmd_t", base + "/adb/set").put("stat_t", base + "/adb/state")
+                    .put("ent_cat", "config").toString(), true);
+            number(m, dev, Cfg.ADB_MINUTES, cfg.tr("Network adb off after", "ADB: apagar tras"), "min", 15, 1440, 15, "mdi:timer-lock-outline");
             m.publish(p + "select/" + uid("dim_mode") + "/config", entity(dev, "dim_mode", cfg.tr("With nobody around", "Cuando no hay nadie"), "mdi:monitor-shimmer")
                     .put("cmd_t", base + "/dim_mode/set").put("stat_t", base + "/dim_mode/state")
                     .put("options", new JSONArray().put(dimLabel("dim")).put(dimLabel("off")))
@@ -725,6 +770,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         // the default dashboard: Home Assistant's deep link with no path (it reloads the page)
         if (key.equals("go_home")) { h.post(() -> openPath("")); return; }
         if (key.equals("navigate")) { h.post(() -> openPath(val)); return; }
+        if (key.equals("adb")) { h.post(() -> setAdb(val.equalsIgnoreCase("ON"))); return; }
         h.post(() -> {
             switch (key) {
                 case "dim_mode": {
@@ -808,6 +854,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
         pub("rtsp_enabled/state", cfg.i(Cfg.RTSP_ON) == 1 ? "ON" : "OFF");
         pub("dim_mode/state", dimLabel(cfg.s(Cfg.DIM_MODE)));
+        pub("adb/state", adbOn() ? "ON" : "OFF");
+        pub(Cfg.ADB_MINUTES + "/state", String.valueOf(cfg.i(Cfg.ADB_MINUTES)));
         pub("motion", motionOn ? "ON" : "OFF");
         publishLeds();
         h.post(this::publishHealth);
@@ -850,6 +898,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     /** adb shell dumpsys activity service com.charlie.wallpanel/.PanelService */
     @Override protected void dump(FileDescriptor fd, PrintWriter w, String[] args) {
         w.println("version=" + BuildInfo.VERSION + " prefix=" + prefix + " lang=" + (cfg.es() ? "es" : "en"));
+        w.println("adb=" + (adbOn() ? "on, off in " + Math.max(0, (adbOffAt - SystemClock.uptimeMillis()) / 60_000) + " min" : "off"));
         w.println("dim_mode=" + cfg.s(Cfg.DIM_MODE) + " backlight=" + (backlightOff ? "off" : "on"));
         w.println("screen=" + (dimmed ? "dimmed" : "on") + " left=" + secondsLeft() + "s touches=" + touches);
         w.println("motion=" + motionLevel + "% threshold=" + cfg.i(Cfg.MOTION_PCT) + "% max10s=" + maxLevel10s()

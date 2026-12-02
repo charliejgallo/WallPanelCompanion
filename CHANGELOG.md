@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — 2026-12-01
+
+- **Network adb** from Home Assistant: a switch, and it switches itself off after *Network adb off
+  after* minutes (120 by default), whoever switched it on. `WRITE_SECURE_SETTINGS`, granted by
+  `tools/install.sh`. docs/SECURITY.md.
+
 ## 0.6.1 — 2026-12-01
 
 - **Turn the screen off** instead of dimming (*With nobody around*, a select in Home Assistant;

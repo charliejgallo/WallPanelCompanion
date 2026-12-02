@@ -43,6 +43,7 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `cell_delta`, `camera_fps` | 14, 4 | per-cell luma change, frames analysed per second |
 | `keep_screen_on` | 1 | set Android's screen timeout to the maximum |
 | `dim_mode` | `dim` | `dim`, or `off` (backlight off) when nobody is around |
+| `adb_minutes` | 120 | network adb switches itself off after this, 15 to 1440 |
 | `return_home`, `home_package` | 1, the Companion app | bring the dashboard to the front when dimming |
 | `camera_size` | `320x240` | camera stream size (`WxH`) |
 | `ble_enabled`, `api_port` | 1, 6053 | Bluetooth proxy |
@@ -57,7 +58,7 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `id_prefix` | `wallpanel` | first part of the MQTT topics and unique ids |
 
 And commands: `--es cmd dim`, `--es cmd wake`, `--es cmd gen_api_key`, `--es say "text"`,
-`--es navigate /history`, `--es go_home 1`, `--es led ON`, `--es led_rgb 255,0,0`,
+`--es navigate /history`, `--es go_home 1`, `--es cmd adb_on`, `--es cmd adb_off`, `--es cmd adb_pause`, `--es led ON`, `--es led_rgb 255,0,0`,
 `--es led_effect blink`, `--es led_notify '{"color":"green","seconds":5}'`.
 
 ## Status

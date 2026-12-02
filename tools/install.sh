@@ -13,7 +13,7 @@ export ANDROID_SERIAL=$IP:5555
 adb connect $ANDROID_SERIAL >/dev/null
 adb install -r "$APK"
 adb shell "appops set $P SYSTEM_ALERT_WINDOW allow; appops set $P WRITE_SETTINGS allow; appops set $P GET_USAGE_STATS allow
-for p in CAMERA ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION; do pm grant $P android.permission.\$p; done
+for p in CAMERA ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION WRITE_SECURE_SETTINGS; do pm grant $P android.permission.\$p; done
 dumpsys deviceidle whitelist +$P >/dev/null
 am start -n $P/.StartActivity >/dev/null"
 if [[ -n ${MQTT_HOST:-} ]]; then

@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- which app is in front (the dashboard watchdog); granted with appops by tools/install.sh -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <!-- network adb on/off from Home Assistant; a development permission granted by tools/install.sh -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- Android 11 package visibility: see the dashboard app to bring it back to the front -->
     <queries>

@@ -53,9 +53,8 @@ metadata encryption.
 ## Security, as shipped
 
 - **adb listens on TCP 5555 with no authorization** (`ro.adb.secure` unset), and `adb root` works.
-  Anyone on the network can take the panel over. Turn adb off when you are done
-  (`settings put global adb_enabled 0`, back on from Developer options) or keep the panel on a
-  network you trust.
+  Anyone on the network can take the panel over. Wall Panel Companion keeps it off and switches it
+  on from Home Assistant when needed ([SECURITY.md](SECURITY.md)).
 - **SELinux is permissive** on the whole system.
 - The last Android security patch is from October 2021. The dashboard itself is drawn by the
   Android System WebView, which updates from the Play Store and was current.
