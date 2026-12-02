@@ -18,6 +18,8 @@ for p in CAMERA ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION WRITE_SECURE_SET
 dumpsys deviceidle whitelist +$P >/dev/null
 am start -n $P/.StartActivity >/dev/null"
 if [[ -n ${MQTT_HOST:-} ]]; then
+  # The service is not exported: only root (adb root works on these panels) can pass it settings.
+  adb root >/dev/null; sleep 3; adb connect $ANDROID_SERIAL >/dev/null; sleep 1
   adb shell am start-foreground-service -n $P/.PanelService --es mqtt_host "$MQTT_HOST" \
     --es mqtt_user "'${MQTT_USER:-}'" --es mqtt_pass "'${MQTT_PASSWORD:-}'" >/dev/null
 fi

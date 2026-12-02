@@ -32,9 +32,12 @@ Installing by hand, do the same: `adb install --no-incremental -r wallpanel.apk`
 
 ## Settings from adb
 
-Every setting is an extra for the service (`--ei` for numbers, `--es` for text):
+Every setting is an extra for the service (`--ei` for numbers, `--es` for text). The service is
+not exported, so this needs `adb root` first (a reboot puts adb back to the normal shell, which gets
+*Permission Denial*):
 
 ```bash
+adb root
 adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --ei timeout_s 90 --ei motion_pct 15
 ```
 
