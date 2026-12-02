@@ -9,9 +9,10 @@ The panel appears in Home Assistant as two devices:
 ## Connecting
 
 **MQTT**: give the app the broker (the Mosquitto add-on, usually), from the settings screen, from
-`tools/install.sh`, or from adb:
+`tools/install.sh`, or from adb (as root):
 
 ```bash
+adb root
 adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService \
   --es mqtt_host 192.168.1.10 --es mqtt_user panel --es mqtt_pass "'secret'"
 ```
