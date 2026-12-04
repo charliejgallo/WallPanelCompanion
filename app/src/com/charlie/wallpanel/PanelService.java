@@ -64,6 +64,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     private Health health;
     private long lastTouchAt, lastWatch;
     private String base, devId, prefix;
+    private volatile String discoveredLang; // the language of the names Home Assistant was sent
     private int lastBrightness = -1;
     private final ExecutorService sender = Executors.newSingleThreadExecutor();
 
@@ -173,6 +174,11 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         }
         applyBle();
         restartMqtt();
+        final Mqtt m = mqtt;
+        if (m != null && m.connected() && !cfg.tr("en", "es").equals(discoveredLang)) {
+            sender.execute(() -> onMqttConnected(m)); // every name again, in the new language
+            return; // it ends with publishAll()
+        }
         publishAll();
     }
 
@@ -456,7 +462,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     private void applyBle() {
         boolean want = cfg.i(Cfg.BLE_ON) == 1;
         String state = cfg.i(Cfg.API_PORT) + "|" + cfg.s(Cfg.API_KEY) + "|" + cfg.i(Cfg.API_PLAIN) + "|"
-                + cfg.i(Cfg.BLE_ACTIVE) + "|" + cfg.s(Cfg.NAME);
+                + cfg.i(Cfg.BLE_ACTIVE) + "|" + cfg.s(Cfg.NAME) + "|" + cfg.s(Cfg.API_NAME);
         if (api != null && (!want || !state.equals(apiKeyState))) {
             api.stop();
             api = null;
@@ -472,11 +478,16 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     if (psk.length != 32) { Log.w(TAG, "api_key is not 32 bytes: ignored"); psk = null; }
                 } catch (IllegalArgumentException e) { Log.w(TAG, "api_key is not base64: ignored"); }
             }
-            String mac = fakeMac(0), name = hostname(cfg.s(Cfg.NAME));
+            // Home Assistant knows an ESPHome device by its name and refuses one that changed it, so
+            // the name is fixed the first time: changing the language or device_name keeps it.
+            String name = cfg.s(Cfg.API_NAME);
+            if (name.isEmpty()) { name = hostname(cfg.s(Cfg.NAME)); cfg.setS(Cfg.API_NAME, name); }
+            String mac = fakeMac(0);
             api = new EspApi(this, cfg.i(Cfg.API_PORT), name, cfg.s(Cfg.NAME), mac, fakeMac(1),
                     Build.HARDWARE + " Android " + Build.VERSION.RELEASE, psk, cfg.i(Cfg.API_PLAIN) == 1,
                     cfg.i(Cfg.BLE_ACTIVE) == 1, speaker, cfg.tr("Speaker", "Parlante"), this);
-            apiKeyState = state;
+            apiKeyState = cfg.i(Cfg.API_PORT) + "|" + cfg.s(Cfg.API_KEY) + "|" + cfg.i(Cfg.API_PLAIN) + "|"
+                    + cfg.i(Cfg.BLE_ACTIVE) + "|" + cfg.s(Cfg.NAME) + "|" + cfg.s(Cfg.API_NAME);
             api.start();
         }
         api.setGattLimit(cfg.i(Cfg.BLE_MAX));
@@ -632,6 +643,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     @Override public void onMqttConnected(Mqtt m) {
+        discoveredLang = cfg.tr("en", "es");
         try {
             JSONObject dev = new JSONObject()
                     .put("identifiers", new JSONArray().put(prefix + "_" + devId))
@@ -676,6 +688,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             m.publish(p + "select/" + uid("dim_mode") + "/config", entity(dev, "dim_mode", cfg.tr("With nobody around", "Cuando no hay nadie"), "mdi:monitor-shimmer")
                     .put("cmd_t", base + "/dim_mode/set").put("stat_t", base + "/dim_mode/state")
                     .put("options", new JSONArray().put(dimLabel("dim")).put(dimLabel("off")))
+                    .put("ent_cat", "config").toString(), true);
+            m.publish(p + "select/" + uid("lang") + "/config", entity(dev, "lang", cfg.tr("Language", "Idioma"), "mdi:translate")
+                    .put("cmd_t", base + "/lang/set").put("stat_t", base + "/lang/state")
+                    .put("options", new JSONArray().put(LANG_AUTO).put(LANG_EN).put(LANG_ES))
                     .put("ent_cat", "config").toString(), true);
             m.publish(p + "switch/" + uid("rtsp") + "/config", entity(dev, "rtsp", cfg.tr("RTSP camera", "Cámara RTSP"), "mdi:cctv")
                     .put("cmd_t", base + "/rtsp_enabled/set").put("stat_t", base + "/rtsp_enabled/state")
@@ -773,6 +789,12 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (key.equals("adb")) { h.post(() -> setAdb(val.equalsIgnoreCase("ON"))); return; }
         h.post(() -> {
             switch (key) {
+                case "lang": {
+                    String l = val.toLowerCase();
+                    cfg.setS(Cfg.LANG, l.startsWith("en") ? "en" : l.startsWith("es") ? "es" : "");
+                    applyConfig();
+                    break;
+                }
                 case "dim_mode": {
                     String v = val.equalsIgnoreCase("off") || val.equals(dimLabel("off"))
                             || val.equalsIgnoreCase("Turn the screen off") || val.equalsIgnoreCase("Apagar pantalla") ? "off" : "dim";
@@ -854,6 +876,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
         pub("rtsp_enabled/state", cfg.i(Cfg.RTSP_ON) == 1 ? "ON" : "OFF");
         pub("dim_mode/state", dimLabel(cfg.s(Cfg.DIM_MODE)));
+        pub("lang/state", langLabel());
         pub("adb/state", adbOn() ? "ON" : "OFF");
         pub(Cfg.ADB_MINUTES + "/state", String.valueOf(cfg.i(Cfg.ADB_MINUTES)));
         pub("motion", motionOn ? "ON" : "OFF");
@@ -870,6 +893,14 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             h.postDelayed(this, 60_000);
         }
     };
+
+    // each language by its own name, whatever the language of the rest
+    private static final String LANG_AUTO = "Auto", LANG_EN = "English", LANG_ES = "Español";
+
+    private String langLabel() {
+        String l = cfg.s(Cfg.LANG);
+        return "en".equals(l) ? LANG_EN : "es".equals(l) ? LANG_ES : LANG_AUTO;
+    }
 
     private String dimLabel(String mode) {
         return "off".equals(mode) ? cfg.tr("Turn the screen off", "Apagar pantalla") : cfg.tr("Dim", "Atenuar");

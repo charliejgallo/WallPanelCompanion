@@ -25,12 +25,16 @@ key it asks for the key. See [BLUETOOTH.md](BLUETOOTH.md).
 
 ## Entities
 
-Names follow the panel's language, English or Spanish (`lang` forces one).
+Names are in English or Spanish: **Language** (*Auto*, *English*, *Español*) chooses, and *Auto*
+follows the panel's own language. Changing it renames every entity in Home Assistant at once; their
+entity ids, history and automations stay as they were (Home Assistant can rename the ids too, from
+the device page).
 
 | Entity | Kind | |
 |---|---|---|
 | **Screen** | light | On = awake, off = dark; brightness = the awake brightness. [SCREEN.md](SCREEN.md) |
 | **With nobody around** | select, config | *Dim* or *Turn the screen off*. |
+| **Language** | select, config | *Auto*, *English* or *Español*: the names of every entity. |
 | **Time to dim**, **On after motion** | numbers (s), config | |
 | **Dimmed brightness**, **Extra darkening** | numbers, config | 0-255; a black layer while dimmed. |
 | **Motion nearby** | binary sensor | Someone in front of the camera; on for 5 s after the last motion. |

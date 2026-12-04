@@ -43,10 +43,11 @@ final class Cfg {
     static final String DIM_MODE = "dim_mode";         // "dim" or "off": what the panel does with nobody around
     static final String LANG = "lang";                  // "", "en" or "es" ("" = the tablet's language)
     static final String ID_PREFIX = "id_prefix";        // MQTT topics and unique ids
+    static final String API_NAME = "api_name";          // the ESPHome name, fixed the first time the API starts
 
     static final String[] INTS = {TIMEOUT, BRIGHT, DIM, SHIELD_ALPHA, MOTION_ON, MOTION_PCT,
             MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS, ADB_MINUTES};
-    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE, DIM_MODE};
+    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE, DIM_MODE, API_NAME};
 
     static int def(String k) {
         switch (k) {

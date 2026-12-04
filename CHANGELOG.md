@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 — 2026-12-04
+
+- **Language** from Home Assistant: a select (*Auto*, *English*, *Español*) renames every entity
+  at once, without changing their ids. Until now it was only `lang` over adb.
+- The ESPHome name no longer follows the language: it is fixed the first time the API starts
+  (`api_name`), so switching languages, or `device_name`, does not make Home Assistant refuse the
+  panel as a different device.
 
 - **Fixed a boot loop.** `build.sh` wrote a v4 signature (`.idsig`) next to the APK, so `adb install`
   installed incrementally (incfs), and this panel's kernel panics remounting incfs at boot: the

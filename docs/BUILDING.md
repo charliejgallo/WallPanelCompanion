@@ -63,6 +63,7 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass` | -, 1883 | broker |
 | `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |
 | `id_prefix` | `wallpanel` | first part of the MQTT topics and unique ids |
+| `api_name` | the device name, the first time | the ESPHome name; fixed once set, because Home Assistant refuses an ESPHome device whose name changed |
 
 And commands: `--es cmd dim`, `--es cmd wake`, `--es cmd gen_api_key`, `--es say "text"`,
 `--es navigate /history`, `--es go_home 1`, `--es cmd adb_on`, `--es cmd adb_off`, `--es cmd adb_pause`, `--es led ON`, `--es led_rgb 255,0,0`,
