@@ -31,8 +31,26 @@ launcher; this app runs beside it and does what the panel itself does badly or n
   Assistant when needed.
 
 Everything is set from Home Assistant ([HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md)), by MQTT
-discovery and the ESPHome integration. The app is under 90 KB, has no dependencies, needs no root,
-and builds with a shell script, without Gradle.
+discovery and the ESPHome integration, in **English or Spanish**: a *Language* select renames every
+entity at once, and their ids, history and automations stay as they were. The app is under 90 KB,
+has no dependencies, needs no root, and builds with a shell script, without Gradle.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/ha-mqtt-device.png" alt="The panel's MQTT device in Home Assistant: controls, sensors and activity"></td>
+<td width="50%"><img src="docs/images/ha-esphome-device.png" alt="The panel's ESPHome device in Home Assistant: the speaker and a Bluetooth device connected through the proxy"></td>
+</tr>
+<tr>
+<td>The MQTT device: screen, LED strips, presence, settings and health.</td>
+<td>The ESPHome device: the speaker, and the Bluetooth proxy with a device connected through it.</td>
+</tr>
+</table>
+
+<details>
+<summary>Every entity of the MQTT device</summary>
+<br>
+<img src="docs/images/ha-mqtt-entities.png" alt="Every entity of the MQTT device: controls, sensors, the Say notifier, configuration and diagnostics" width="420">
+</details>
 
 The guide also covers what made the panel usable in the first place: a full backup of the eMMC
 before touching anything, the 20 GB of orphaned Chrome libraries that had filled its storage, what

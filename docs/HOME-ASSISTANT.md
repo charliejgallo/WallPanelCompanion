@@ -6,6 +6,10 @@ The panel appears in Home Assistant as two devices:
   screen, presence, LED strips, health, and the switches and settings of everything else.
 - **An ESPHome device**: the Bluetooth proxy and the speaker, through ESPHome's native API.
 
+![The MQTT device in Home Assistant](images/ha-mqtt-device.png)
+
+![The ESPHome device in Home Assistant](images/ha-esphome-device.png)
+
 ## Connecting
 
 **MQTT**: give the app the broker (the Mosquitto add-on, usually), from the settings screen, from
@@ -53,6 +57,12 @@ the device page).
 | **SoC temperature**, **Free RAM**, **Free storage**, **CPU load**, **Up since** | sensors, diagnostic | Every minute. |
 | **Dashboard in front** | binary sensor, diagnostic | Whether the dashboard app is on screen. |
 | **Network adb**, **Network adb off after** | switch, number (min), config | [SECURITY.md](SECURITY.md) |
+
+<details>
+<summary>All of them, as Home Assistant shows them</summary>
+<br>
+<img src="images/ha-mqtt-entities.png" alt="Every entity of the MQTT device" width="420">
+</details>
 
 ## Recipes
 
