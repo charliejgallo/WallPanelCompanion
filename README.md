@@ -36,7 +36,13 @@ and builds with a shell script, without Gradle.
 
 The guide also covers what made the panel usable in the first place: a full backup of the eMMC
 before touching anything, the 20 GB of orphaned Chrome libraries that had filled its storage, what
-to stop in the background, and what the hardware really has.
+to stop in the background, and what the hardware really has. And how to get a panel back: the
+USB-C port is an adb device too (here read by an ESP32-P4 board running
+[P4OS](https://github.com/charliejgallo/P4OS), [SECURITY.md](docs/SECURITY.md#adb-over-usb)), and
+the one thing that sent the test panel into a boot loop, an incremental `adb install`, is
+documented with the way out ([HARDWARE.md](docs/HARDWARE.md#never-install-incrementally)).
+
+<img src="docs/images/usb-adb-from-p4.jpg" alt="An ESP32-P4 board reading the wall panel over adb through its USB-C port" width="420">
 
 ## Getting started
 
