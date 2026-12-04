@@ -5,6 +5,7 @@ How the panel ships, and what Wall Panel Companion does about it.
 | | As shipped | With the app |
 |---|---|---|
 | Network adb | TCP 5555, no authorization, `adb root` | off; switched on from Home Assistant when needed, and off again by itself |
+| USB adb | the USB-C port, no authorization, `adb root` | the same switch: off with network adb |
 | SELinux | permissive | left permissive (see below) |
 | ESPHome API (Bluetooth proxy, speaker) | - | Noise encryption with your key |
 | RTSP camera | - | off by default; Digest login |
@@ -37,6 +38,26 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 Stronger still would be adb with key authorization (only your computer's key accepted), but that
 means changing a read-only property in the system partition. The panel's bootloader is unlocked and
 a backup exists, so it can be done; it is not done here.
+
+## adb over USB
+
+The panel's USB-C port is an adb device too, with the same lack of authorization and the same
+`adb root`: anyone who reaches the connector with a cable and anything that speaks adb owns the
+panel. On the test panel it was an ESP32-P4 board running [P4OS](https://github.com/charliejgallo/P4OS)
+as the USB host, which read the panel's details, its log and its screen, with no prompt on the
+panel:
+
+![An ESP32-P4 board connected to the wall panel's USB-C port, reading it over adb](images/usb-adb-from-p4.jpg)
+
+It is the same `adbd` that listens on port 5555 (`sys.usb.config` is `adb`), so **the *Network
+adb* switch closes both**: with adb off, the USB port offers nothing either. While it is on, for
+the minutes it stays on, both are open. On a wall the port is behind the panel, which is the real
+protection; on a panel within reach, keep the switch off.
+
+It is also a way back in: with Android running and adb on, a cable reaches the panel when the
+network does not, and `adb reboot recovery` or `adb reboot loader` (Rockchip's Loader mode) are a
+command away. It does not help with a panel that does not boot: adb starts too late for that
+([HARDWARE.md](HARDWARE.md#never-install-incrementally)).
 
 ## SELinux
 

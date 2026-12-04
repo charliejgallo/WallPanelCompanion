@@ -26,8 +26,9 @@ launcher; this app runs beside it and does what the panel itself does badly or n
   that go back to what the strips were doing.
 - **It looks after itself**: temperature, memory, storage and load as sensors, and a watchdog that
   brings the dashboard back if the Companion app closes or another app is left open.
-- **It closes the door the firmware leaves open** ([SECURITY.md](docs/SECURITY.md)): network adb,
-  root with no password on these panels, stays off and is opened from Home Assistant when needed.
+- **It closes the door the firmware leaves open** ([SECURITY.md](docs/SECURITY.md)): adb, over
+  the network and over USB, root with no password on these panels, stays off and is opened from Home
+  Assistant when needed.
 
 Everything is set from Home Assistant ([HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md)), by MQTT
 discovery and the ESPHome integration. The app is under 90 KB, has no dependencies, needs no root,
