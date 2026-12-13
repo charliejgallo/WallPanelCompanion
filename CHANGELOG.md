@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2 — 2026-12-13
+
+- **Presence detection came back by itself only half the time.** When Android kills the app and
+  restarts its service in the background, it refuses the camera, and the app restarts itself from
+  the foreground to get it back. That only caught the refusal when it came as the camera device's
+  error 3; it can also come as `openCamera()` throwing `CAMERA_DISABLED` ("disabled by policy"),
+  and then the camera stayed off for good: on the test panel, three and a half days without
+  waking for anyone. Now both are caught; killing the process on the panel, the camera was back
+  in about a second.
+
 ## 0.7.1 — 2026-12-04
 
 - **Language** from Home Assistant: a select (*Auto*, *English*, *Español*) renames every entity

@@ -104,8 +104,11 @@ final class MotionDetector {
         retryPending = true;
         l.onCameraState("error: " + why + " (retrying in 15 s)");
         close();
-        // 3 = ERROR_CAMERA_DISABLED: what Android 11 answers a service started from the background
-        if (why.equals("code 3") || why.startsWith("no camera permission")) l.onCameraBlocked();
+        // What Android 11 answers a service started from the background: ERROR_CAMERA_DISABLED (3)
+        // from the device, or openCamera() throwing CameraAccessException CAMERA_DISABLED
+        // ("disabled by policy"), which a service the system restarted after killing it gets.
+        if (why.equals("code 3") || why.contains("CAMERA_DISABLED") || why.startsWith("no camera permission"))
+            l.onCameraBlocked();
         if (running) bh.postDelayed(() -> { retryPending = false; open(); }, 15000);
     }
 
