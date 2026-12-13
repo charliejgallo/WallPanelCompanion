@@ -24,8 +24,9 @@ launcher; this app runs beside it and does what the panel itself does badly or n
   announcements, and a *Say* entity that speaks with the panel's own voice.
 - **The side LED strips** ([LEDS.md](docs/LEDS.md)): an RGB light with effects, and notifications
   that go back to what the strips were doing.
-- **It looks after itself**: temperature, memory, storage and load as sensors, and a watchdog that
-  brings the dashboard back if the Companion app closes or another app is left open.
+- **It looks after itself**: temperature, memory, storage and load as sensors, a watchdog that
+  brings the dashboard back if the Companion app closes or another app is left open, and the camera
+  back within a second when Android restarts the app in the background.
 - **It closes the door the firmware leaves open** ([SECURITY.md](docs/SECURITY.md)): adb, over
   the network and over USB, root with no password on these panels, stays off and is opened from Home
   Assistant when needed.
@@ -68,13 +69,17 @@ documented with the way out ([HARDWARE.md](docs/HARDWARE.md#never-install-increm
    `adb root` working, so it is a matter of two scripts.
 2. **Clean it up** ([TUNING.md](docs/TUNING.md)): free the storage, keep only Home Assistant in the
    foreground, make it the home app.
-3. **Install the app**: the APK from the [releases](../../releases), or build it
-   ([BUILDING.md](docs/BUILDING.md)):
+3. **Install the app**: the latest APK,
+   [`wallpanel-0.7.2.apk`](../../releases/download/v0.7.2/wallpanel-0.7.2.apk) from
+   [release 0.7.2](../../releases/tag/v0.7.2), or build it ([BUILDING.md](docs/BUILDING.md)):
 
    ```bash
-   ./build.sh
-   MQTT_HOST=192.168.1.10 MQTT_USER=panel MQTT_PASSWORD=secret tools/install.sh 192.168.1.50
+   MQTT_HOST=192.168.1.10 MQTT_USER=panel MQTT_PASSWORD=secret tools/install.sh 192.168.1.50 wallpanel-0.7.2.apk
    ```
+
+   Then reboot the panel once. `tools/install.sh` never installs incrementally: on these panels an
+   incremental `adb install` ends in a boot loop at the next reboot
+   ([HARDWARE.md](docs/HARDWARE.md#never-install-incrementally)).
 
 4. **In Home Assistant** the panel appears as an MQTT device, and as a discovered ESPHome device
    ([HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md)).
@@ -100,6 +105,11 @@ against it; [tools/](tools) the backup, cleanup and install scripts. Changes are
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
+
+**Current release: [0.7.2](../../releases/tag/v0.7.2)** (2026-12-13). Presence detection now comes
+back by itself when Android restarts the app in the background, and the names in Home Assistant
+switch between English and Spanish from a *Language* select. Every change is in
+[CHANGELOG.md](CHANGELOG.md).
 
 Tested on one panel: build `XB-RK3566-NR-EN-02MJ101-HNH9365-EDITION11-20250210` (Android 11,
 security patch 2021-10-01), with Home Assistant 2026.11. Other RK3566 panels with the same vendor
