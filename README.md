@@ -70,11 +70,11 @@ documented with the way out ([HARDWARE.md](docs/HARDWARE.md#never-install-increm
 2. **Clean it up** ([TUNING.md](docs/TUNING.md)): free the storage, keep only Home Assistant in the
    foreground, make it the home app.
 3. **Install the app**: the latest APK,
-   [`wallpanel-0.7.2.apk`](../../releases/download/v0.7.2/wallpanel-0.7.2.apk) from
-   [release 0.7.2](../../releases/tag/v0.7.2), or build it ([BUILDING.md](docs/BUILDING.md)):
+   [`wallpanel-0.7.3.apk`](../../releases/download/v0.7.3/wallpanel-0.7.3.apk) from
+   [release 0.7.3](../../releases/tag/v0.7.3), or build it ([BUILDING.md](docs/BUILDING.md)):
 
    ```bash
-   MQTT_HOST=192.168.1.10 MQTT_USER=panel MQTT_PASSWORD=secret tools/install.sh 192.168.1.50 wallpanel-0.7.2.apk
+   MQTT_HOST=192.168.1.10 MQTT_USER=panel MQTT_PASSWORD=secret tools/install.sh 192.168.1.50 wallpanel-0.7.3.apk
    ```
 
    Then reboot the panel once. `tools/install.sh` never installs incrementally: on these panels an
@@ -106,13 +106,12 @@ against it; [tools/](tools) the backup, cleanup and install scripts. Changes are
 
 ## Status
 
-**Current release: [0.7.2](../../releases/tag/v0.7.2)** (2026-12-13). Presence detection now comes
-back by itself when Android restarts the app in the background, and the names in Home Assistant
-switch between English and Spanish from a *Language* select. Every change is in
+**Current release: [0.7.3](../../releases/tag/v0.7.3)** (2026-12-24). The ESPHome connection
+(speaker and Bluetooth proxy) no longer drops every 90 seconds. Every change is in
 [CHANGELOG.md](CHANGELOG.md).
 
 Tested on one panel: build `XB-RK3566-NR-EN-02MJ101-HNH9365-EDITION11-20250210` (Android 11,
-security patch 2021-10-01), with Home Assistant 2026.11. Other RK3566 panels with the same vendor
+security patch 2021-10-01), with Home Assistant 2026.12. Other RK3566 panels with the same vendor
 `adw` driver should work as they are; on panels without it the LED light is simply not offered, and
 where the backlight cannot be switched off the panel dims under a black layer instead.
 

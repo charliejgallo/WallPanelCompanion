@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3 — 2026-12-24
+
+- **Home Assistant lost the ESPHome device every 90 seconds**, for a moment: the app dropped a
+  client it had not heard from in 90 s, counting on Home Assistant's pings, but Home Assistant only
+  pings a device it hears nothing from, and the Bluetooth proxy streams advertisements all the
+  time. Now the app pings the client itself after 30 s of silence, and drops it at 90 s only if
+  nothing comes back.
+
 ## 0.7.2 — 2026-12-13
 
 - **Presence detection came back by itself only half the time.** When Android kills the app and

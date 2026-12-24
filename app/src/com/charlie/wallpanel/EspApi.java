@@ -7,6 +7,7 @@ import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -44,6 +45,7 @@ final class EspApi {
     // Answer as API 1.14: clients then read the proxy flags from DeviceInfoResponse and do not
     // ask for DeviceCapabilities (1.15+).
     private static final int API_MAJOR = 1, API_MINOR = 14;
+    private static final int PING_AFTER_MS = 30_000, MAX_SILENCES = 3; // a dead client is dropped at 90 s
     static final String ESPHOME_VERSION = "2026.11.0";
     private static final byte[] PROLOGUE = "NoiseAPIInit".getBytes(StandardCharsets.US_ASCII);
 
@@ -209,9 +211,9 @@ final class EspApi {
         @Override public void run() {
             try {
                 s.setTcpNoDelay(true);
-                s.setSoTimeout(90_000); // HA pings every ~20 s
+                s.setSoTimeout(PING_AFTER_MS);
                 out = s.getOutputStream();
-                in = new BufferedInputStream(s.getInputStream());
+                in = new BufferedInputStream(new KeepAlive(s.getInputStream()));
                 int ind = in.read();
                 if (ind == 0x00) {
                     if (!allowPlain) {
@@ -236,6 +238,28 @@ final class EspApi {
             } catch (IOException | GeneralSecurityException ignored) {
             } finally {
                 close();
+            }
+        }
+
+        /**
+         * Pings the client after PING_AFTER_MS without hearing from it, and gives up (the timeout
+         * goes on to run()) after MAX_SILENCES of them. Home Assistant only pings a device it hears
+         * nothing from, and this one streams advertisements all the time: its silence is normal.
+         * The ping goes from its own thread, so that a write stuck on a dead client cannot keep the
+         * reader from timing out, which is what closes the socket and frees that write.
+         */
+        private final class KeepAlive extends FilterInputStream {
+            KeepAlive(InputStream in) { super(in); }
+
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                for (int silences = 1; ; silences++) {
+                    try {
+                        return super.read(b, off, len);
+                    } catch (SocketTimeoutException e) {
+                        if (silences >= MAX_SILENCES) throw e;
+                        if (ready) new Thread(() -> send(PING_REQ, new byte[0]), "esphome-ping").start();
+                    }
+                }
             }
         }
 
