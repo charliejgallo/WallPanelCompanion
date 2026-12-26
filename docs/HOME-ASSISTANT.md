@@ -58,7 +58,7 @@ the device page).
 | **RTSP camera** | switch, config | The camera for Frigate. [CAMERA.md](CAMERA.md) |
 | **RTSP sound** | switch, config | The microphone in that stream. |
 | **RTSP clients** | sensor, diagnostic | How many are watching. |
-| **Camera problem** | binary sensor, diagnostic | The camera failed and the app is trying to get it back. |
+| **Camera problem** | binary sensor, diagnostic | The camera has been failing for 25 s; the app keeps trying to get it back. |
 | **Bluetooth proxy**, **Bluetooth active connections** | switches, config | [BLUETOOTH.md](BLUETOOTH.md) |
 | **Bluetooth connections at once** | number, config | 1 to 7. |
 | **BLE advertisements** | sensor, diagnostic | Heard in the last minute. |

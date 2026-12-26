@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.1 — unreleased
+
+- **No false *Camera problem* after a restart of the app.** Android refuses the camera for an instant
+  when it restarts the app in the background, and that instant could stay in Home Assistant for a
+  minute. Now it takes a failure of 25 s, and both the problem and its end are told at once.
+- *Dashboard in front* no longer goes off for a minute for the same reason.
+
 ## 0.8.0 — 2026-12-25
 
 - **Updates from Home Assistant.** An *Update* entity shows the latest release on GitHub with what

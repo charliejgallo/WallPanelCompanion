@@ -591,7 +591,49 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         });
     }
 
-    @Override public void onCameraState(String s) { cameraState = s; Log.i(TAG, "camera: " + s); }
+    @Override public void onCameraState(String s) {
+        Log.i(TAG, "camera: " + s);
+        h.post(() -> {
+            cameraState = s;
+            if (!s.startsWith("error")) {
+                cameraErrorAt = 0;
+                publishCameraProblem(false);
+            } else if (cameraErrorAt == 0) {
+                cameraErrorAt = SystemClock.uptimeMillis();
+                h.postDelayed(() -> publishCameraProblem(false), CAMERA_PROBLEM_MS + 100);
+            }
+        });
+    }
+
+    /**
+     * Only a failure that lasts is a problem: after a restart from the background Android refuses
+     * the camera for an instant (onCameraBlocked), and a retry comes 15 s after any error.
+     */
+    private static final long CAMERA_PROBLEM_MS = 25_000;
+    private long cameraErrorAt; // 0 = no error; main thread
+    private boolean cameraProblem;
+
+    private void publishCameraProblem(boolean always) {
+        boolean p = cameraErrorAt != 0 && SystemClock.uptimeMillis() - cameraErrorAt >= CAMERA_PROBLEM_MS;
+        if (p == cameraProblem && !always) return;
+        cameraProblem = p;
+        pub("camera_problem", p ? "ON" : "OFF");
+    }
+
+    private boolean dashboardAway;
+
+    /** Another app in front counts once it is still there 5 s later: StartActivity passes in an instant. */
+    private void publishDashboard(boolean again) {
+        String fg = health.foreground();
+        if (fg.isEmpty()) return;
+        boolean front = fg.equals(cfg.s(Cfg.HOME_PKG));
+        if (!front && !dashboardAway && !again) {
+            h.postDelayed(() -> publishDashboard(true), 5_000);
+            return;
+        }
+        dashboardAway = !front;
+        pub("dashboard", front ? "ON" : "OFF");
+    }
 
     private long lastForegroundRestart;
     private Notification notification;
@@ -1140,9 +1182,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("boot", java.time.Instant.ofEpochSecond(health.bootEpoch()).toString());
         int light = lightPct();
         if (light >= 0) pub("light", String.valueOf(light));
-        pub("camera_problem", cameraState.startsWith("error") ? "ON" : "OFF");
-        String fg = health.foreground();
-        if (!fg.isEmpty()) pub("dashboard", fg.equals(cfg.s(Cfg.HOME_PKG)) ? "ON" : "OFF");
+        publishCameraProblem(true);
+        publishDashboard(false);
     }
 
     private void pub(String sub, String payload) {
