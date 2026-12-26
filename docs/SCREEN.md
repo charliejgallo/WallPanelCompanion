@@ -24,6 +24,19 @@ panel falls back to its lowest brightness under an opaque black layer.
 Android's own screen timeout is set to the maximum (`keep_screen_on`), for the same reason: a
 screen Android turned off would not wake on a touch.
 
+## Automatic brightness
+
+With **Automatic brightness** on (off by default), the awake brightness follows the light in the
+room: *Brightness in the dark* (40) at one end, the brightness of the *Screen* light at the other.
+The panel has no light sensor, so the light is how bright the camera's picture is. It moves in small
+steps and leaves small changes alone; waking up, the screen goes straight to the right brightness.
+
+**Ambient light** shows the reading, 0 to 100 %. The camera adjusts its own exposure and does not
+say how much, so this tells a dark room from a lit one, not a lit one from a sunny one. If 0 and
+100 % do not match your room, look at `light=` in the status and set `light_lo` and `light_hi`, ten
+times those readings (40 and 65 by default). Without the camera (*Camera detection* off), the
+brightness is the *Screen* light's.
+
 ## Waking it up
 
 - **A touch anywhere.** A 1×1 overlay with `FLAG_WATCH_OUTSIDE_TOUCH` is told about every touch on
@@ -61,6 +74,9 @@ lists them, but the board has none ([HARDWARE.md](HARDWARE.md)).
   grants the permission).
 - If Android refuses the camera to the service (Android 11 does, to a foreground service restarted
   from the background), the app starts itself again from the foreground, at most every two minutes.
+- If the camera stops sending pictures without an error, the app opens it again after 30 s; if the
+  camera service does not even answer, after three minutes the app restarts itself. *Camera
+  problem* is on meanwhile.
 
 Make the Companion app the preferred home app too ([TUNING.md](TUNING.md)), so the Home button and
 a restart land on it.

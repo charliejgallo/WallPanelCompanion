@@ -20,7 +20,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * A small RTSP server for one H.264 stream (rtsp://panel:8554/camera), for Frigate or any NVR:
+ * A small RTSP server for the camera (rtsp://panel:8554/camera), H.264 and, if it is on, the
+ * microphone as AAC (RFC 3640), for Frigate or any NVR:
  * OPTIONS, DESCRIBE (SDP with SPS/PPS), SETUP (RTP over the RTSP connection, interleaved; UDP is
  * declined, so clients fall back to TCP), PLAY, GET_PARAMETER, TEARDOWN. Digest authentication.
  * H.264 goes in RTP as RFC 6184 says: single NAL units, or FU-A fragments for the big ones.
@@ -29,7 +30,8 @@ final class RtspServer {
     interface Host {
         /** Starts the encoder if it is not running; null if it cannot. */
         VideoEncoder ensureEncoder();
-        void onClients(int playing);
+        /** playing: clients watching; listening: those that also take the sound. */
+        void onClients(int playing, int listening);
     }
 
     private static final String REALM = "WallPanel";
@@ -38,13 +40,14 @@ final class RtspServer {
     private final int port;
     private final String user, pass, path;
     private final Host host;
+    private final boolean audio;
     private final List<Client> clients = new CopyOnWriteArrayList<>();
     private final SecureRandom rnd = new SecureRandom();
     private volatile boolean running;
     private ServerSocket server;
 
-    RtspServer(int port, String path, String user, String pass, Host host) {
-        this.port = port; this.path = path; this.user = user; this.pass = pass; this.host = host;
+    RtspServer(int port, String path, String user, String pass, boolean audio, Host host) {
+        this.port = port; this.path = path; this.user = user; this.pass = pass; this.audio = audio; this.host = host;
     }
 
     void start() {
@@ -64,11 +67,17 @@ final class RtspServer {
         return n;
     }
 
+    int listening() {
+        int n = 0;
+        for (Client c : clients) if (c.playing && c.audioChannel >= 0) n++;
+        return n;
+    }
+
     String describe() {
         StringBuilder s = new StringBuilder();
         for (Client c : clients) {
             if (s.length() > 0) s.append(", ");
-            s.append(c.peer).append(c.playing ? " (playing, dropped " + c.dropped + ")" : "");
+            s.append(c.peer).append(c.playing ? " (playing" + (c.audioChannel >= 0 ? " with sound" : "") + ", dropped " + c.dropped + ")" : "");
         }
         return s.length() == 0 ? "-" : s.toString();
     }
@@ -78,6 +87,11 @@ final class RtspServer {
         if (clients.isEmpty()) return;
         long ts = ptsUs * 90 / 1000; // 90 kHz
         for (Client c : clients) if (c.playing) c.queueFrame(nals, ts, keyframe);
+    }
+
+    /** One AAC frame for every client that listens; samples: its place in time. */
+    void onAudio(byte[] aac, long samples) {
+        for (Client c : clients) if (c.playing && c.audioChannel >= 0 && !c.waitKeyframe) c.queueAudio(aac, samples);
     }
 
     private void acceptLoop() {
@@ -106,10 +120,11 @@ final class RtspServer {
         final String session = Long.toHexString(rnd.nextLong() & 0x7fffffffffffffffL);
         volatile boolean playing;
         int channel = 0;
-        int seq = rnd.nextInt(0xffff);
-        final int ssrc = rnd.nextInt();
+        volatile int audioChannel = -1; // -1: the client did not ask for the sound
+        int seq = rnd.nextInt(0xffff), audioSeq = rnd.nextInt(0xffff);
+        final int ssrc = rnd.nextInt(), audioSsrc = rnd.nextInt();
         final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(600);
-        boolean waitKeyframe = true;
+        volatile boolean waitKeyframe = true;
         long dropped;
         VideoEncoder enc;
 
@@ -190,6 +205,9 @@ final class RtspServer {
                             + "a=fmtp:96 packetization-mode=1;profile-level-id=" + hex3(enc.sps) + ";sprop-parameter-sets="
                             + b64(enc.sps) + "," + b64(enc.pps) + "\r\n"
                             + "a=framerate:" + enc.fps + "\r\na=control:trackID=0\r\n";
+                    if (audio) sdp += "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/" + Microphone.RATE + "/1\r\n"
+                            + "a=fmtp:97 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;"
+                            + "indexdeltalength=3;config=" + Microphone.CONFIG + "\r\na=control:trackID=1\r\n";
                     reply(200, cseq, "Content-Base: " + base + "\r\nContent-Type: application/sdp\r\n", sdp);
                     return true;
                 }
@@ -199,12 +217,15 @@ final class RtspServer {
                         reply(461, cseq, "", null);
                         return true;
                     }
-                    int k = tr.indexOf("interleaved=");
+                    boolean sound = uri.contains("trackID=1");
+                    if (sound && !audio) { reply(404, cseq, "", null); return true; }
+                    int k = tr.indexOf("interleaved="), ch = sound ? 2 : 0;
                     if (k >= 0) {
-                        try { channel = Integer.parseInt(tr.substring(k + 12).split("[-;]")[0]); } catch (Exception ignored) { }
+                        try { ch = Integer.parseInt(tr.substring(k + 12).split("[-;]")[0]); } catch (Exception ignored) { }
                     }
-                    reply(200, cseq, "Transport: RTP/AVP/TCP;unicast;interleaved=" + channel + "-" + (channel + 1)
-                            + ";ssrc=" + String.format("%08X", ssrc) + "\r\nSession: " + session + ";timeout=60\r\n", null);
+                    if (sound) audioChannel = ch; else channel = ch;
+                    reply(200, cseq, "Transport: RTP/AVP/TCP;unicast;interleaved=" + ch + "-" + (ch + 1)
+                            + ";ssrc=" + String.format("%08X", sound ? audioSsrc : ssrc) + "\r\nSession: " + session + ";timeout=60\r\n", null);
                     return true;
                 }
                 case "PLAY":
@@ -213,8 +234,8 @@ final class RtspServer {
                     waitKeyframe = true;
                     playing = true;
                     if (enc != null) enc.requestKeyframe();
-                    host.onClients(playing());
-                    Log.i(PanelService.TAG, "rtsp: " + peer + " playing");
+                    host.onClients(playing(), listening());
+                    Log.i(PanelService.TAG, "rtsp: " + peer + " playing" + (audioChannel >= 0 ? " with sound" : ""));
                     return true;
                 case "GET_PARAMETER":
                     reply(200, cseq, "Session: " + session + "\r\n", null);
@@ -299,26 +320,38 @@ final class RtspServer {
             int hl = fuHeader == null ? 0 : fuHeader.length;
             int plen = 12 + hl + len;
             byte[] p = new byte[4 + plen];
-            p[0] = '$';
-            p[1] = (byte) channel;
-            p[2] = (byte) (plen >> 8);
-            p[3] = (byte) plen;
-            p[4] = (byte) 0x80;
-            p[5] = (byte) ((marker ? 0x80 : 0) | 96);
-            int sq = seq++ & 0xffff;
-            p[6] = (byte) (sq >> 8);
-            p[7] = (byte) sq;
-            p[8] = (byte) (ts >> 24);
-            p[9] = (byte) (ts >> 16);
-            p[10] = (byte) (ts >> 8);
-            p[11] = (byte) ts;
-            p[12] = (byte) (ssrc >> 24);
-            p[13] = (byte) (ssrc >> 16);
-            p[14] = (byte) (ssrc >> 8);
-            p[15] = (byte) ssrc;
+            header(p, channel, 96, marker, seq++ & 0xffff, ts, ssrc);
             if (hl > 0) System.arraycopy(fuHeader, 0, p, 16, hl);
             System.arraycopy(nal, off, p, 16 + hl, len);
             return p;
+        }
+
+        /** RFC 3640, AAC-hbr: one frame per packet, after a 16-bit AU header (size << 3). */
+        void queueAudio(byte[] aac, long ts) {
+            byte[] p = new byte[4 + 12 + 4 + aac.length];
+            header(p, audioChannel, 97, true, audioSeq++ & 0xffff, ts, audioSsrc);
+            p[17] = 16; // the headers' length, in bits
+            p[18] = (byte) (aac.length >> 5);
+            p[19] = (byte) (aac.length << 3);
+            System.arraycopy(aac, 0, p, 20, aac.length);
+            queue.offer(p); // a client that falls behind loses it
+        }
+
+        /** The interleaved frame's 4 bytes and the RTP header's 12. */
+        private void header(byte[] p, int ch, int type, boolean marker, int sq, long ts, int src) {
+            int len = p.length - 4;
+            p[0] = '$';
+            p[1] = (byte) ch;
+            p[2] = (byte) (len >> 8);
+            p[3] = (byte) len;
+            p[4] = (byte) 0x80;
+            p[5] = (byte) ((marker ? 0x80 : 0) | type);
+            p[6] = (byte) (sq >> 8);
+            p[7] = (byte) sq;
+            for (int i = 0; i < 4; i++) {
+                p[8 + i] = (byte) (ts >> (24 - 8 * i));
+                p[12 + i] = (byte) (src >> (24 - 8 * i));
+            }
         }
 
         private void writeLoop() {
@@ -339,7 +372,7 @@ final class RtspServer {
             playing = false;
             try { s.close(); } catch (IOException ignored) { }
             if (was) {
-                host.onClients(playing());
+                host.onClients(playing(), listening());
                 Log.i(PanelService.TAG, "rtsp: " + peer + " gone");
             }
         }

@@ -12,6 +12,21 @@ app's settings screen and in `adb shell dumpsys activity service com.charlie.wal
 Authentication is Digest, so the password does not travel in the clear; the video itself is not
 encrypted, as with any RTSP camera. Try it first in VLC or `ffplay -rtsp_transport tcp <url>`.
 
+## Sound
+
+**RTSP sound** (`rtsp_audio`, off by default) adds the panel's microphone to the stream, as AAC
+(16 kHz, mono). The microphone is open only while a client takes the sound; switching it on or off
+restarts the stream. Keep in mind that whoever has the stream's password then also hears the room,
+and that Frigate records it if told to.
+
+In Frigate, `output_args: record: preset-record-generic-audio-copy` keeps the sound in the
+recordings. For the live view over WebRTC, which does not take AAC, let go2rtc add an Opus version
+of it: a second source `"ffmpeg:wall_panel#audio=opus"` under the stream.
+
+On the test panel only Android's `VOICE_RECOGNITION` source gives any sound: with the others the
+audio HAL returns pure silence. It also removes noise, so a quiet room is almost digital silence
+(`mic=` in the status, in dB, shows the level).
+
 ## In Frigate
 
 Through Frigate's go2rtc, so Frigate and Home Assistant share one connection to the panel:
@@ -45,7 +60,7 @@ The server is a small RTSP implementation: OPTIONS, DESCRIBE (an SDP with the SP
 SETUP, PLAY, GET_PARAMETER and TEARDOWN, with RTP over the RTSP connection (interleaved TCP; a
 client asking for UDP is told to use TCP, and ffmpeg, go2rtc and VLC then do). H.264 goes in RTP as
 RFC 6184 says: single NAL units, or FU-A fragments for the large ones, with the SPS and PPS ahead
-of every keyframe. A client that falls behind skips to the next keyframe instead of slowing the
+of every keyframe; AAC, one frame per packet, as RFC 3640 says. A client that falls behind skips to the next keyframe instead of slowing the
 others.
 
 ## Measured

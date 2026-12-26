@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0 — 2026-12-25
+
+- **Updates from Home Assistant.** An *Update* entity shows the latest release on GitHub with what
+  is new in it, and its *Install* button installs it: the app downloads the APK, checks it (size,
+  SHA-256, package, a higher version; Android refuses another signature) and installs it through
+  the panel's own adb, in about five seconds on the test panel. Nothing is installed without
+  pressing it. `update_check` = 0 stops the app from asking GitHub.
+- **Restart panel** and **Restart app** buttons.
+- **Automatic brightness**, off by default: the awake brightness follows the light the camera sees,
+  between *Brightness in the dark* and the *Screen* light's brightness. *Ambient light* is a sensor
+  of its own.
+- **A camera that hangs is noticed.** If it stops sending pictures without any error, the app opens
+  it again after 30 s, and restarts itself if even that does not return. *Camera problem* tells
+  Home Assistant.
+- **Sound in the RTSP stream** (*RTSP sound*, off by default): the panel's microphone as AAC, open
+  only while someone listens.
+- The RTSP switches and password are in the app's settings screen too.
+
 ## 0.7.4 — 2026-12-25
 
 - **The dashboard was reopened every 30 seconds** although it was already in front, and *Dashboard in

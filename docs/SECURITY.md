@@ -8,7 +8,7 @@ How the panel ships, and what Wall Panel Companion does about it.
 | USB adb | the USB-C port, no authorization, `adb root` | the same switch: off with network adb |
 | SELinux | permissive | left permissive (see below) |
 | ESPHome API (Bluetooth proxy, speaker) | - | Noise encryption with your key |
-| RTSP camera | - | off by default; Digest login |
+| RTSP camera, and its sound | - | off by default, each with its own switch; Digest login |
 | MQTT | - | outgoing only, to your broker |
 
 ## Network adb
@@ -69,6 +69,11 @@ you actually use. [TUNING.md](TUNING.md) lists what was stopped or removed.
 
 ## The rest
 
+- **Updates and *Restart panel* use the panel's own adb** ([HOME-ASSISTANT.md](HOME-ASSISTANT.md#updates-and-restarts)):
+  if it was off, port 5555 is open for about half a minute while they run, to the network too.
+  Whoever can press buttons in your Home Assistant, or write to your broker, can start them; what
+  gets installed is only what is signed with the installed app's key.
+- The microphone is off unless *RTSP sound* is on, and then open only while a client listens.
 - The service that takes settings and commands is not exported, so only root (adb) can reach it.
   `StartActivity` is open to other apps, and passes nothing on (until 0.7.4 it handed its extras to
   the service, so any installed app could change the settings or switch network adb on).

@@ -43,6 +43,8 @@ the device page).
 | **Screen** | light | On = awake, off = dark; brightness = the awake brightness. [SCREEN.md](SCREEN.md) |
 | **With nobody around** | select, config | *Dim* or *Turn the screen off*. |
 | **Language** | select, config | *Auto*, *English* or *Español*: the names of every entity. |
+| **Automatic brightness**, **Brightness in the dark** | switch, number, config | Follows the light in the room. [SCREEN.md](SCREEN.md#automatic-brightness) |
+| **Ambient light** | sensor, diagnostic | 0-100 %, as the camera sees it. |
 | **Time to dim**, **On after motion** | numbers (s), config | |
 | **Dimmed brightness**, **Extra darkening** | numbers, config | 0-255; a black layer while dimmed. |
 | **Motion nearby** | binary sensor | Someone in front of the camera; on for 5 s after the last motion. |
@@ -54,12 +56,16 @@ the device page).
 | **Say** | notify | Speaks with the panel's own voice. [SPEAKER.md](SPEAKER.md) |
 | **Speaker** | media player (ESPHome) | `tts.speak`, sounds, announcements, volume. |
 | **RTSP camera** | switch, config | The camera for Frigate. [CAMERA.md](CAMERA.md) |
-| **RTSP clients** | sensor, diagnostic | Who is watching. |
+| **RTSP sound** | switch, config | The microphone in that stream. |
+| **RTSP clients** | sensor, diagnostic | How many are watching. |
+| **Camera problem** | binary sensor, diagnostic | The camera failed and the app is trying to get it back. |
 | **Bluetooth proxy**, **Bluetooth active connections** | switches, config | [BLUETOOTH.md](BLUETOOTH.md) |
 | **Bluetooth connections at once** | number, config | 1 to 7. |
 | **BLE advertisements** | sensor, diagnostic | Heard in the last minute. |
 | **SoC temperature**, **Free RAM**, **Free storage**, **CPU load**, **Up since** | sensors, diagnostic | Every minute. |
 | **Dashboard in front** | binary sensor, diagnostic | Whether the dashboard app is on screen. |
+| **Update** | update | A new release, and its *Install* button. See below. |
+| **Restart panel**, **Restart app** | buttons, config | See below. |
 | **Network adb**, **Network adb off after** | switch, number (min), config | [SECURITY.md](SECURITY.md) |
 
 <details>
@@ -67,6 +73,33 @@ the device page).
 <br>
 <img src="images/ha-mqtt-entities.png" alt="Every entity of the MQTT device" width="420">
 </details>
+
+## Updates and restarts
+
+**Update** asks GitHub for the latest release a minute after the app starts and every six hours, and
+shows its version and what is new. Nothing installs by itself. Pressing *Install*:
+
+1. The app asks GitHub again and downloads the APK. It checks its size and SHA-256 against what
+   GitHub says, that it is this app and that its version is higher. Android then refuses it unless it
+   is signed with the same key as the installed one, so an APK you built yourself does not update to
+   the published ones, nor the other way round.
+2. Android 11 does not let an app install anything without someone accepting it on the screen, but
+   adb does, and on these panels adb asks for no authorization. If network adb is off, the app
+   switches it on, connects to it from inside the panel and streams the APK to Android's installer,
+   never incrementally ([HARDWARE.md](HARDWARE.md#never-install-incrementally)).
+3. Android restarts the app. Once the new version is connected to the broker, it switches adb off
+   again: about half a minute in all. If the new version did not start, adb would stay on, so that
+   you can get in and fix it.
+
+If something fails, the reason is in the entity's notes, and the installed version stays.
+
+The app only talks to `api.github.com` and GitHub's downloads, and sends nothing about the panel.
+`update_check` = 0 stops it from asking on its own, and `update_url` points it to another
+repository's `releases/latest` (a fork's).
+
+**Restart panel** reboots it the same way, through its own adb. **Restart app** only ends the app:
+Android starts it again in a couple of seconds, and the dashboard does not notice. A *retained* MQTT
+command is ignored for these three, or it would restart the panel at every connection.
 
 ## Recipes
 

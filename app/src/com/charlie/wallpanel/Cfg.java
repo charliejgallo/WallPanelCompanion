@@ -28,6 +28,13 @@ final class Cfg {
     static final String RTSP_USER = "rtsp_user";
     static final String RTSP_PASS = "rtsp_pass";        // empty when enabling: one is generated
     static final String RTSP_SIZE = "rtsp_size";        // "WxH"
+    static final String RTSP_AUDIO = "rtsp_audio";      // 0/1: the microphone in the RTSP stream
+    static final String AUTO_BRIGHT = "auto_bright";    // 0/1: brightness after the light the camera sees
+    static final String BRIGHT_DARK = "bright_dark";    // with it: the brightness in the dark (bright_awake in full light)
+    static final String LIGHT_LO = "light_lo";          // the light readings (x10) taken as dark and as full light
+    static final String LIGHT_HI = "light_hi";
+    static final String UPDATE_CHECK = "update_check";  // 0/1: ask GitHub for new releases every six hours
+    static final String UPDATE_URL = "update_url";      // the "latest release" JSON
     static final String API_PLAIN = "api_plaintext";    // 0/1: with a key, still accept plaintext clients
     static final String API_KEY = "api_key";            // base64 32-byte Noise key; "" = no encryption
     static final String API_PORT = "api_port";          // ESPHome native API port
@@ -46,8 +53,9 @@ final class Cfg {
     static final String API_NAME = "api_name";          // the ESPHome name, fixed the first time the API starts
 
     static final String[] INTS = {TIMEOUT, BRIGHT, DIM, SHIELD_ALPHA, MOTION_ON, MOTION_PCT,
-            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS, ADB_MINUTES};
-    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE, DIM_MODE, API_NAME};
+            MOTION_WAKE, CELL_DELTA, FPS, KEEP_ON, BLE_ON, API_PORT, MQTT_PORT, RETURN_HOME, BLE_ACTIVE, API_PLAIN, BLE_MAX, RTSP_ON, RTSP_PORT, RTSP_KBPS, RTSP_FPS, ADB_MINUTES,
+            RTSP_AUDIO, AUTO_BRIGHT, BRIGHT_DARK, LIGHT_LO, LIGHT_HI, UPDATE_CHECK};
+    static final String[] STRINGS = {MQTT_HOST, MQTT_USER, MQTT_PASS, NAME, LANG, ID_PREFIX, CAMERA_SIZE, HOME_PKG, API_KEY, RTSP_USER, RTSP_PASS, RTSP_SIZE, DIM_MODE, API_NAME, UPDATE_URL};
 
     static int def(String k) {
         switch (k) {
@@ -67,6 +75,10 @@ final class Cfg {
             case RTSP_KBPS: return 2000;
             case RTSP_FPS: return 8; // what the sensor gives at full resolution
             case ADB_MINUTES: return 120;
+            case UPDATE_CHECK: return 1;
+            case BRIGHT_DARK: return 40;
+            case LIGHT_LO: return 40; // what the test panel reads at night; its camera does not tell the exposure
+            case LIGHT_HI: return 65;
             case API_PORT: return 6053;
             case MQTT_PORT: return 1883;
         }
@@ -76,7 +88,7 @@ final class Cfg {
     static int min(String k) {
         switch (k) {
             case TIMEOUT: return 5;
-            case BRIGHT: case MOTION_PCT: case FPS: case API_PORT: case MQTT_PORT: case BLE_MAX: case RTSP_PORT: case RTSP_FPS: return 1;
+            case BRIGHT: case BRIGHT_DARK: case MOTION_PCT: case FPS: case API_PORT: case MQTT_PORT: case BLE_MAX: case RTSP_PORT: case RTSP_FPS: return 1;
             case RTSP_KBPS: return 200;
             case ADB_MINUTES: return 15;
             case MOTION_WAKE: return 2;
@@ -88,7 +100,7 @@ final class Cfg {
     static int max(String k) {
         switch (k) {
             case TIMEOUT: return 86400;
-            case BRIGHT: case DIM: return 255;
+            case BRIGHT: case BRIGHT_DARK: case DIM: return 255;
             case SHIELD_ALPHA: return 230;
             case MOTION_ON: case KEEP_ON: case BLE_ON: case RETURN_HOME: case BLE_ACTIVE: case API_PLAIN: return 1;
             case MOTION_PCT: return 90;
@@ -98,7 +110,7 @@ final class Cfg {
             case BLE_MAX: return 7; // Android's Bluetooth stack: 7 links
             case RTSP_KBPS: return 8000;
             case RTSP_FPS: return 30;
-            case RTSP_ON: return 1;
+            case RTSP_ON: case RTSP_AUDIO: case AUTO_BRIGHT: case UPDATE_CHECK: return 1;
             case ADB_MINUTES: return 1440;
             case API_PORT: case MQTT_PORT: case RTSP_PORT: return 65535;
         }
@@ -121,6 +133,7 @@ final class Cfg {
             case HOME_PKG: return "io.homeassistant.companion.android";
             case RTSP_USER: return "panel";
             case DIM_MODE: return "dim";
+            case UPDATE_URL: return Updater.RELEASES;
             case RTSP_SIZE: return "1600x1200"; // the sensor's whole field of view // the smallest size this HAL scales without errors
         }
         return v;

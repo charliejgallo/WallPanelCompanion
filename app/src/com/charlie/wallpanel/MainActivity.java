@@ -76,12 +76,20 @@ public class MainActivity extends Activity {
         check(col, Cfg.KEEP_ON, cfg.tr("Never let Android turn the screen off", "Que Android nunca apague la pantalla"));
         check(col, Cfg.RETURN_HOME, cfg.tr("Back to the dashboard when dimming", "Volver al dashboard al atenuar"));
 
+        check(col, Cfg.AUTO_BRIGHT, cfg.tr("Brightness after the light the camera sees", "Brillo según la luz que ve la cámara"));
+        intField(col, Cfg.BRIGHT_DARK, cfg.tr("With it, brightness in the dark (1-255)", "Con eso, brillo a oscuras (1-255)"));
+
         section(col, cfg.tr("Camera (someone nearby)", "Cámara (alguien cerca)"));
         check(col, Cfg.MOTION_ON, cfg.tr("Camera detection", "Detección por cámara"));
         intField(col, Cfg.MOTION_PCT, cfg.tr("Threshold: % of the image that changes", "Umbral: % de imagen que cambia"));
         intField(col, Cfg.MOTION_WAKE, cfg.tr("Seconds on after motion", "Segundos encendida por movimiento"));
         intField(col, Cfg.CELL_DELTA, cfg.tr("Per-cell sensitivity (lower = more sensitive)", "Sensibilidad por celda (menor = más sensible)"));
         intField(col, Cfg.FPS, cfg.tr("Frames analysed per second", "Cuadros por segundo analizados"));
+
+        section(col, cfg.tr("Camera over RTSP", "Cámara por RTSP"));
+        check(col, Cfg.RTSP_ON, cfg.tr("RTSP camera (Frigate)", "Cámara RTSP (Frigate)"));
+        check(col, Cfg.RTSP_AUDIO, cfg.tr("With sound (the panel's microphone)", "Con sonido (el micrófono de la tablet)"));
+        strField(col, Cfg.RTSP_PASS, cfg.tr("Password (empty = unchanged)", "Clave (vacía = no cambiar)"), false);
 
         section(col, cfg.tr("Bluetooth proxy (ESPHome)", "Proxy Bluetooth (ESPHome)"));
         check(col, Cfg.BLE_ON, cfg.tr("Bluetooth proxy for Home Assistant", "Proxy Bluetooth para Home Assistant"));
@@ -143,7 +151,8 @@ public class MainActivity extends Activity {
             catch (NumberFormatException ignored) { }
         }
         for (Map.Entry<String, EditText> e : strs.entrySet()) {
-            if (Cfg.MQTT_PASS.equals(e.getKey()) && e.getValue().getText().length() == 0) continue; // empty = unchanged
+            if ((Cfg.MQTT_PASS.equals(e.getKey()) || Cfg.RTSP_PASS.equals(e.getKey()))
+                    && e.getValue().getText().length() == 0) continue; // empty = unchanged
             cfg.setS(e.getKey(), e.getValue().getText().toString());
         }
         for (Map.Entry<String, CheckBox> e : checks.entrySet()) cfg.setI(e.getKey(), e.getValue().isChecked() ? 1 : 0);

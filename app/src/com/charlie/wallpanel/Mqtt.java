@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 final class Mqtt implements Runnable {
     interface Listener {
         void onMqttConnected(Mqtt m);
-        void onMqttMessage(String topic, String payload);
+        void onMqttMessage(String topic, String payload, boolean retained);
         void onMqttState(String state);
     }
 
@@ -112,7 +112,7 @@ final class Mqtt implements Runnable {
                 int tl = ((body[0] & 0xff) << 8) | (body[1] & 0xff);
                 String topic = new String(body, 2, tl, StandardCharsets.UTF_8);
                 int off = 2 + tl + (((h >> 1) & 3) > 0 ? 2 : 0);
-                l.onMqttMessage(topic, new String(body, off, n - off, StandardCharsets.UTF_8));
+                l.onMqttMessage(topic, new String(body, off, n - off, StandardCharsets.UTF_8), (h & 1) != 0);
             }
         }
     }

@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- presence by camera -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- the RTSP stream's sound (off unless rtsp_audio is on) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Bluetooth proxy: Android 11 only returns BLE scan results with location -->
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
@@ -31,6 +33,7 @@
         <package android:name="io.homeassistant.companion.android" />
     </queries>
 
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
@@ -59,7 +62,7 @@
 
         <service
             android:name=".PanelService"
-            android:foregroundServiceType="camera|location"
+            android:foregroundServiceType="camera|location|microphone"
             android:exported="false" />
 
         <receiver
@@ -67,6 +70,10 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <!-- after an update Android does not start the service again -->
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

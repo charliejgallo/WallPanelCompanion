@@ -19,21 +19,24 @@ launcher; this app runs beside it and does what the panel itself does badly or n
   it, and active connections for the devices that need them (up to seven at once), with ESPHome's
   Noise encryption.
 - **A camera for Frigate** ([CAMERA.md](docs/CAMERA.md)): the front camera as H.264 over RTSP,
-  encoded in hardware, only while someone watches.
+  encoded in hardware, only while someone watches, with the panel's microphone if you want it.
 - **The speaker** ([SPEAKER.md](docs/SPEAKER.md)): a media player for `tts.speak`, chimes and
   announcements, and a *Say* entity that speaks with the panel's own voice.
 - **The side LED strips** ([LEDS.md](docs/LEDS.md)): an RGB light with effects, and notifications
   that go back to what the strips were doing.
 - **It looks after itself**: temperature, memory, storage and load as sensors, a watchdog that
   brings the dashboard back if the Companion app closes or another app is left open, and the camera
-  back within a second when Android restarts the app in the background.
+  back within a second when Android restarts the app in the background, or after it hangs.
+- **It updates from Home Assistant** ([HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md#updates-and-restarts)):
+  a new release here shows up as an update with an *Install* button, and there are buttons to
+  restart the app or the panel.
 - **It closes the door the firmware leaves open** ([SECURITY.md](docs/SECURITY.md)): adb, over
   the network and over USB, root with no password on these panels, stays off and is opened from Home
   Assistant when needed.
 
 Everything is set from Home Assistant ([HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md)), by MQTT
 discovery and the ESPHome integration, in **English or Spanish**: a *Language* select renames every
-entity at once, and their ids, history and automations stay as they were. The app is under 90 KB,
+entity at once, and their ids, history and automations stay as they were. The app is under 100 KB,
 has no dependencies, needs no root, and builds with a shell script, without Gradle.
 
 <table>

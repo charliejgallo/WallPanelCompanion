@@ -67,6 +67,12 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     private volatile String discoveredLang; // the language of the names Home Assistant was sent
     private int lastBrightness = -1;
     private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(); // updates, the panel's own adb
+    private Microphone mic;
+    private Updater updater;
+    private volatile int updating = -1; // percent; -1 = not installing
+    private volatile boolean usingAdb;
+    private long startedAt;
 
     // live state, for the settings screen and `dumpsys`
     volatile int motionLevel, touches;
@@ -94,7 +100,15 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                 .setContentTitle("Wall Panel Companion")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true).build();
-        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        startForeground(1, notification, serviceTypes());
+        startedAt = SystemClock.uptimeMillis();
+        updater = new Updater(this);
+        String to = cfg.p.getString(UPDATE_TO, "");
+        if (!to.isEmpty()) {
+            cfg.p.edit().remove(UPDATE_TO).apply();
+            if (to.equals(BuildInfo.VERSION)) Log.i(TAG, "updated to " + to);
+            else updater.error = "version " + to + " was not installed";
+        }
 
         backlight(true); // the app may have been killed with it off, and it stays off
         addWatcher();
@@ -111,11 +125,19 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         applyConfig();
         wake(cfg.i(Cfg.TIMEOUT));
         h.post(tick);
+        h.postDelayed(updateCheck, 60_000);
+    }
+
+    private int serviceTypes() {
+        int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            t |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        return t;
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         // a start from the foreground (StartActivity) restores the camera and location access
-        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        startForeground(1, notification, serviceTypes());
         motion.reopenSoon();
         if (intent == null) return START_STICKY;
         if (cfg.apply(intent.getExtras())) applyConfig();
@@ -123,6 +145,10 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if ("dim".equals(cmd)) dim();
         if ("wake".equals(cmd)) wake(cfg.i(Cfg.TIMEOUT));
         if ("gen_api_key".equals(cmd)) newApiKey();
+        if ("update_check".equals(cmd)) checkUpdate();
+        if ("update_install".equals(cmd)) installUpdate();
+        if ("restart_app".equals(cmd)) restartApp("asked over adb");
+        if ("reboot".equals(cmd)) reboot();
         if ("adb_off".equals(cmd)) setAdb(false);
         if ("adb_on".equals(cmd)) setAdb(true);
         // a safe test: off now, back on by itself after a minute
@@ -130,7 +156,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         // the same as the MQTT commands, for adb and for panels without MQTT
         for (String k : new String[]{"say", "navigate", "go_home"}) {
             String v = intent.getStringExtra(k);
-            if (v != null) onMqttMessage(base + "/" + k + "/set", v);
+            if (v != null) onMqttMessage(base + "/" + k + "/set", v, false);
         }
         for (String k : new String[]{"led", "led_rgb", "led_effect", "led_notify"}) {
             String v = intent.getStringExtra(k);
@@ -147,6 +173,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (api != null) api.stop();
         if (rtsp != null) rtsp.stop();
         stopEncoder();
+        stopMic();
+        worker.shutdownNow();
         if (mqtt != null) mqtt.stop();
         if (leds != null) leds.shutdown();
         speaker.shutdown();
@@ -167,7 +195,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         motion.setParams(cfg.i(Cfg.FPS), cfg.i(Cfg.CELL_DELTA), cfg.s(Cfg.CAMERA_SIZE));
         if (cfg.i(Cfg.MOTION_ON) == 1 || encoder != null) motion.start(); else motion.stop();
         applyRtsp();
-        setBrightness(dimmed ? cfg.i(Cfg.DIM) : cfg.i(Cfg.BRIGHT));
+        setBrightness(dimmed ? cfg.i(Cfg.DIM) : awakeBrightness());
         if (shield != null && !backlightOff) shield.setBackgroundColor(Color.argb(cfg.i(Cfg.SHIELD_ALPHA), 0, 0, 0));
         if (dimmed) {
             if (!"off".equals(cfg.s(Cfg.DIM_MODE)) && backlightOff) { backlight(true); backlightOff = false; }
@@ -190,7 +218,15 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             long now = SystemClock.uptimeMillis();
             if (!dimmed && now >= deadline) dim();
             if (motionOn && now >= motionOffAt) { motionOn = false; pub("motion", "OFF"); }
-            if (now - lastWatch > 30_000) { lastWatch = now; watchdog(now); adbWatch(now); }
+            if (now - lastWatch > 30_000) {
+                lastWatch = now;
+                watchdog(now);
+                adbWatch(now);
+                returnAdb(now);
+                motion.checkStalled();
+                if (motion.stuckMs() > 180_000) restartApp("the camera does not answer");
+            }
+            followLight(now);
             h.postDelayed(this, 250);
         }
     };
@@ -257,13 +293,46 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     void wake(int secs) {
         long now = SystemClock.uptimeMillis();
         deadline = Math.max(deadline, now + secs * 1000L);
-        if (!dimmed && watcher != null && lastBrightness == cfg.i(Cfg.BRIGHT)) return;
+        if (!dimmed && watcher != null && (cfg.i(Cfg.AUTO_BRIGHT) == 1 || lastBrightness == cfg.i(Cfg.BRIGHT))) return;
         dimmed = false;
         ignoreMotionUntil = now + 2500;
         if (backlightOff) { backlight(true); backlightOff = false; }
-        setBrightness(cfg.i(Cfg.BRIGHT));
+        setBrightness(awakeBrightness());
         removeShield();
         publishScreen();
+    }
+
+    // ---- brightness after the light the camera sees
+
+    private int target = -1;
+    private long lastStep;
+
+    /** The light in front of the panel, 0 (dark) to 100 (full light); -1 when the camera does not say. */
+    private int lightPct() {
+        float l = motion.light(), lo = cfg.i(Cfg.LIGHT_LO) / 10f, hi = cfg.i(Cfg.LIGHT_HI) / 10f;
+        if (Float.isNaN(l) || hi <= lo) return -1;
+        return Math.round(Math.max(0, Math.min(1, (l - lo) / (hi - lo))) * 100);
+    }
+
+    /** What the screen should have when on: bright_awake, or with auto_bright something from bright_dark up to it. */
+    private int awakeBrightness() {
+        int full = cfg.i(Cfg.BRIGHT), dark = Math.min(full, cfg.i(Cfg.BRIGHT_DARK)), pct = lightPct();
+        return cfg.i(Cfg.AUTO_BRIGHT) != 1 || pct < 0 ? full : dark + (full - dark) * pct / 100;
+    }
+
+    /** Follows the light in small steps, and leaves small changes alone. */
+    private void followLight(long now) {
+        if (dimmed || cfg.i(Cfg.AUTO_BRIGHT) != 1) { target = -1; return; }
+        if (target < 0) {
+            if (now - lastStep < 2000) return;
+            lastStep = now;
+            int want = awakeBrightness();
+            if (Math.abs(want - lastBrightness) < Math.max(4, lastBrightness / 8)) return;
+            target = want;
+        }
+        int d = target - lastBrightness, step = d / 6 != 0 ? d / 6 : Integer.signum(d);
+        if (d != 0) setBrightness(lastBrightness + step);
+        if (lastBrightness == target) target = -1;
     }
 
     /**
@@ -296,7 +365,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     /** False when the app may not change it (WRITE_SECURE_SETTINGS not granted). */
-    boolean setAdb(boolean on) {
+    synchronized boolean setAdb(boolean on) {
         try {
             Settings.Global.putInt(getContentResolver(), Settings.Global.ADB_ENABLED, on ? 1 : 0);
         } catch (SecurityException e) {
@@ -310,7 +379,107 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         return true;
     }
 
-    private void adbWatch(long now) {
+    // ---- the app's own use of adb: installing an update, rebooting
+
+    private static final String BORROWED = "adb_borrowed", UPDATE_TO = "update_to";
+
+    private interface AdbJob { void run(LocalAdb adb) throws Exception; }
+
+    /**
+     * Runs a job through the panel's own adbd, switching adb on for it if it is off. On an error adb
+     * goes off again at once. Otherwise the job ends this process, and the next one switches it off
+     * once it works (returnAdb): if a new version does not even start, adb is still there to fix it.
+     */
+    private void withOwnAdb(AdbJob job) throws Exception {
+        usingAdb = true;
+        boolean was = adbOn();
+        try {
+            if (!was) {
+                cfg.p.edit().putBoolean(BORROWED, true).commit();
+                if (!setAdb(true)) throw new java.io.IOException("WRITE_SECURE_SETTINGS not granted");
+            }
+            try (LocalAdb adb = LocalAdb.connect("127.0.0.1", 5555, 20_000)) { job.run(adb); }
+        } catch (Exception e) {
+            if (!was) { cfg.p.edit().remove(BORROWED).apply(); setAdb(false); }
+            throw e;
+        } finally {
+            usingAdb = false;
+        }
+    }
+
+    /** Switches off the adb a job left on, once this process has proved to work. */
+    private void returnAdb(long now) {
+        if (usingAdb || updating >= 0 || !cfg.p.getBoolean(BORROWED, false) || now - startedAt < 20_000) return;
+        if (!cfg.s(Cfg.MQTT_HOST).isEmpty() && (mqtt == null || !mqtt.connected())) return;
+        cfg.p.edit().remove(BORROWED).apply();
+        setAdb(false);
+    }
+
+    /** Reboots the panel, which an app may not do by itself. */
+    private void reboot() {
+        Log.i(TAG, "rebooting the panel");
+        worker.execute(() -> {
+            try { withOwnAdb(adb -> adb.run("reboot:", null, 20_000, null)); }
+            catch (Exception e) { Log.w(TAG, "reboot", e); }
+        });
+    }
+
+    /** Ends the process: Android starts the service again in about a second. */
+    private void restartApp(String why) {
+        Log.i(TAG, "restarting the app: " + why);
+        h.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 500);
+    }
+
+    private final Runnable updateCheck = new Runnable() {
+        @Override public void run() {
+            if (cfg.i(Cfg.UPDATE_CHECK) == 1) checkUpdate();
+            h.postDelayed(this, 6 * 3600_000L);
+        }
+    };
+
+    private void checkUpdate() {
+        worker.execute(() -> {
+            try {
+                updater.check(cfg.s(Cfg.UPDATE_URL));
+                updater.error = "";
+                Log.i(TAG, "update: latest is " + updater.latest);
+            } catch (Exception e) { Log.w(TAG, "update check: " + e); }
+            publishUpdate();
+        });
+    }
+
+    /** Only when asked to: nothing is installed by itself. */
+    private void installUpdate() {
+        if (updating >= 0) return;
+        updating = 0;
+        publishUpdate();
+        worker.execute(() -> {
+            try {
+                updater.check(cfg.s(Cfg.UPDATE_URL)); // the release may have changed since the last look
+                updater.error = "";
+                if (!updater.available()) throw new java.io.IOException("there is no newer version");
+                java.io.File f = updater.download(p -> { updating = p * 8 / 10; publishUpdate(); });
+                updating = 90;
+                publishUpdate();
+                Log.i(TAG, "update: installing " + updater.latest);
+                cfg.p.edit().putString(UPDATE_TO, updater.latest).commit();
+                withOwnAdb(adb -> Updater.install(adb, f));
+                return; // installed: Android is about to stop this process
+            } catch (Exception e) {
+                Log.w(TAG, "update", e);
+                updater.error = String.valueOf(e.getMessage());
+                cfg.p.edit().remove(UPDATE_TO).apply();
+            }
+            updating = -1;
+            publishUpdate();
+        });
+    }
+
+    private void publishUpdate() {
+        try { pub("update/state", updater.json(updating)); } catch (Exception e) { Log.w(TAG, "update state", e); }
+    }
+
+    private synchronized void adbWatch(long now) {
         boolean on = adbOn();
         if (on && !adbWasOn) adbOffAt = now + cfg.i(Cfg.ADB_MINUTES) * 60_000L; // switched on elsewhere
         if (on != adbWasOn) pub("adb/state", on ? "ON" : "OFF");
@@ -523,13 +692,16 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
             cfg.setS(Cfg.RTSP_PASS, p.toString());
         }
         String state = want + "|" + cfg.i(Cfg.RTSP_PORT) + "|" + cfg.s(Cfg.RTSP_USER) + "|" + cfg.s(Cfg.RTSP_PASS)
-                + "|" + cfg.s(Cfg.RTSP_SIZE) + "|" + cfg.i(Cfg.RTSP_KBPS) + "|" + cfg.i(Cfg.RTSP_FPS);
+                + "|" + cfg.s(Cfg.RTSP_SIZE) + "|" + cfg.i(Cfg.RTSP_KBPS) + "|" + cfg.i(Cfg.RTSP_FPS)
+                + "|" + cfg.i(Cfg.RTSP_AUDIO);
         if (state.equals(rtspState)) return;
         rtspState = state;
         if (rtsp != null) { rtsp.stop(); rtsp = null; }
         stopEncoder();
+        stopMic();
         if (!want) return;
-        rtsp = new RtspServer(cfg.i(Cfg.RTSP_PORT), "camera", cfg.s(Cfg.RTSP_USER), cfg.s(Cfg.RTSP_PASS), this);
+        rtsp = new RtspServer(cfg.i(Cfg.RTSP_PORT), "camera", cfg.s(Cfg.RTSP_USER), cfg.s(Cfg.RTSP_PASS),
+                cfg.i(Cfg.RTSP_AUDIO) == 1, this);
         rtsp.start();
         Log.i(TAG, "rtsp on port " + cfg.i(Cfg.RTSP_PORT));
     }
@@ -557,10 +729,25 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     }
 
     /** RtspServer: clients playing changed. With nobody watching, the encoder stops after 10 s. */
-    @Override public void onClients(int playing) {
+    @Override public void onClients(int playing, int listening) {
         pub("rtsp_clients", String.valueOf(playing));
+        if (listening > 0) startMic(); else stopMic();
         h.removeCallbacks(idleStream);
         if (playing == 0) h.postDelayed(idleStream, 10_000);
+    }
+
+    /** The microphone is open only while a client takes the sound. */
+    private synchronized void startMic() {
+        if (mic != null && mic.running()) return;
+        final RtspServer r = rtsp;
+        if (r == null) return;
+        mic = new Microphone(r::onAudio);
+        mic.start();
+    }
+
+    private synchronized void stopMic() {
+        if (mic != null) mic.stop();
+        mic = null;
     }
 
     private final Runnable idleStream = () -> {
@@ -715,6 +902,24 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                     .put("stat_t", base + "/boot").put("dev_cla", "timestamp").put("ent_cat", "diagnostic").toString(), true);
             m.publish(p + "binary_sensor/" + uid("dashboard") + "/config", entity(dev, "dashboard", cfg.tr("Dashboard in front", "Dashboard al frente"), "mdi:view-dashboard")
                     .put("stat_t", base + "/dashboard").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "binary_sensor/" + uid("camera_problem") + "/config", entity(dev, "camera_problem", cfg.tr("Camera problem", "Problema con la cámara"), null)
+                    .put("stat_t", base + "/camera_problem").put("dev_cla", "problem").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "sensor/" + uid("light") + "/config", entity(dev, "light", cfg.tr("Ambient light", "Luz ambiente"), "mdi:theme-light-dark")
+                    .put("stat_t", base + "/light").put("unit_of_meas", "%").put("stat_cla", "measurement").put("ent_cat", "diagnostic").toString(), true);
+            m.publish(p + "switch/" + uid("auto_bright") + "/config", entity(dev, "auto_bright", cfg.tr("Automatic brightness", "Brillo automático"), "mdi:brightness-auto")
+                    .put("cmd_t", base + "/auto_bright/set").put("stat_t", base + "/auto_bright/state")
+                    .put("ent_cat", "config").toString(), true);
+            number(m, dev, Cfg.BRIGHT_DARK, cfg.tr("Brightness in the dark", "Brillo a oscuras"), null, 1, 255, 1, "mdi:brightness-3");
+            m.publish(p + "switch/" + uid("rtsp_audio") + "/config", entity(dev, "rtsp_audio", cfg.tr("RTSP sound", "Sonido RTSP"), "mdi:microphone")
+                    .put("cmd_t", base + "/rtsp_audio/set").put("stat_t", base + "/rtsp_audio/state")
+                    .put("ent_cat", "config").toString(), true);
+            m.publish(p + "update/" + uid("update") + "/config", entity(dev, "update", cfg.tr("Update", "Actualización"), null)
+                    .put("cmd_t", base + "/update/set").put("stat_t", base + "/update/state").put("payload_install", "install")
+                    .put("dev_cla", "firmware").toString(), true);
+            m.publish(p + "button/" + uid("reboot") + "/config", entity(dev, "reboot", cfg.tr("Restart panel", "Reiniciar tablet"), null)
+                    .put("cmd_t", base + "/reboot/set").put("dev_cla", "restart").put("ent_cat", "config").toString(), true);
+            m.publish(p + "button/" + uid("restart_app") + "/config", entity(dev, "restart_app", cfg.tr("Restart app", "Reiniciar app"), "mdi:application-cog-outline")
+                    .put("cmd_t", base + "/restart_app/set").put("ent_cat", "config").toString(), true);
             m.publish(p + "button/" + uid("go_home") + "/config", entity(dev, "go_home", cfg.tr("Back to dashboard", "Volver al dashboard"), "mdi:home-import-outline")
                     .put("cmd_t", base + "/go_home/set").toString(), true);
             m.publish(p + "text/" + uid("navigate") + "/config", entity(dev, "navigate", cfg.tr("Open view", "Abrir vista"), "mdi:link-variant")
@@ -767,7 +972,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         m.publish("homeassistant/number/" + uid(key) + "/config", o.toString(), true);
     }
 
-    @Override public void onMqttMessage(String topic, String payload) {
+    @Override public void onMqttMessage(String topic, String payload, boolean retained) {
         if (!topic.startsWith(base + "/") || !topic.endsWith("/set")) return;
         final String key = topic.substring(base.length() + 1, topic.length() - 4);
         final String val = payload.trim();
@@ -787,7 +992,21 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         // the default dashboard: Home Assistant's deep link with no path (it reloads the page)
         if (key.equals("go_home")) { h.post(() -> openPath("")); return; }
         if (key.equals("navigate")) { h.post(() -> openPath(val)); return; }
-        if (key.equals("adb")) { h.post(() -> setAdb(val.equalsIgnoreCase("ON"))); return; }
+        if (key.equals("adb")) {
+            h.post(() -> { cfg.p.edit().remove(BORROWED).apply(); setAdb(val.equalsIgnoreCase("ON")); });
+            return;
+        }
+        if (key.equals("reboot") || key.equals("restart_app") || key.equals("update")) {
+            // a retained one would come back at every connection: a restart loop
+            if (retained) { Log.w(TAG, key + ": retained command ignored"); return; }
+            h.post(() -> {
+                if (key.equals("reboot")) reboot();
+                else if (key.equals("restart_app")) restartApp("asked from Home Assistant");
+                else if (val.equalsIgnoreCase("install")) installUpdate();
+                else checkUpdate();
+            });
+            return;
+        }
         h.post(() -> {
             switch (key) {
                 case "lang": {
@@ -812,6 +1031,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                 case "ble_active":
                 case "rtsp_enabled":
                 case "return_home":
+                case "rtsp_audio":
+                case "auto_bright":
                     cfg.setI(key, val.equalsIgnoreCase("ON") ? 1 : 0);
                     applyConfig();
                     break;
@@ -869,13 +1090,16 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
 
     void publishAll() {
         publishScreen();
-        for (String k : new String[]{Cfg.TIMEOUT, Cfg.DIM, Cfg.MOTION_PCT, Cfg.MOTION_WAKE, Cfg.SHIELD_ALPHA, Cfg.BRIGHT, Cfg.BLE_MAX})
+        for (String k : new String[]{Cfg.TIMEOUT, Cfg.DIM, Cfg.MOTION_PCT, Cfg.MOTION_WAKE, Cfg.SHIELD_ALPHA, Cfg.BRIGHT, Cfg.BLE_MAX, Cfg.BRIGHT_DARK})
             pub(k + "/state", String.valueOf(cfg.i(k)));
         pub("motion_enabled/state", cfg.i(Cfg.MOTION_ON) == 1 ? "ON" : "OFF");
         pub("ble_enabled/state", cfg.i(Cfg.BLE_ON) == 1 ? "ON" : "OFF");
         pub("return_home/state", cfg.i(Cfg.RETURN_HOME) == 1 ? "ON" : "OFF");
         pub("ble_active/state", cfg.i(Cfg.BLE_ACTIVE) == 1 ? "ON" : "OFF");
         pub("rtsp_enabled/state", cfg.i(Cfg.RTSP_ON) == 1 ? "ON" : "OFF");
+        pub("rtsp_audio/state", cfg.i(Cfg.RTSP_AUDIO) == 1 ? "ON" : "OFF");
+        pub("auto_bright/state", cfg.i(Cfg.AUTO_BRIGHT) == 1 ? "ON" : "OFF");
+        publishUpdate();
         pub("dim_mode/state", dimLabel(cfg.s(Cfg.DIM_MODE)));
         pub("lang/state", langLabel());
         pub("adb/state", adbOn() ? "ON" : "OFF");
@@ -914,6 +1138,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         pub("ram_free", String.valueOf(health.ramAvailableMb()));
         pub("storage_free", String.valueOf(health.storageFreePct()));
         pub("boot", java.time.Instant.ofEpochSecond(health.bootEpoch()).toString());
+        int light = lightPct();
+        if (light >= 0) pub("light", String.valueOf(light));
+        pub("camera_problem", cameraState.startsWith("error") ? "ON" : "OFF");
         String fg = health.foreground();
         if (!fg.isEmpty()) pub("dashboard", fg.equals(cfg.s(Cfg.HOME_PKG)) ? "ON" : "OFF");
     }
@@ -935,7 +1162,9 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         w.println("screen=" + (dimmed ? "dimmed" : "on") + " left=" + secondsLeft() + "s touches=" + touches);
         w.println("motion=" + motionLevel + "% threshold=" + cfg.i(Cfg.MOTION_PCT) + "% max10s=" + maxLevel10s()
                 + " motionOn=" + motionOn);
-        w.println("camera=" + cameraState + " luma=" + motion.luma);
+        w.println("camera=" + cameraState + " light=" + motion.meter() + " " + lightPct() + "%");
+        w.println("brightness=" + lastBrightness + " auto=" + cfg.i(Cfg.AUTO_BRIGHT) + " update: latest=" + updater.latest
+                + (updating >= 0 ? " installing " + updating + "%" : "") + (updater.error.isEmpty() ? "" : " error: " + updater.error));
         w.println("mqtt=" + mqttState);
         w.println("ble=" + ble.state + " adverts/min=" + ble.perMinute() + " api=" + apiState
                 + (api != null ? " clients=" + api.clientsDescription() : ""));
@@ -944,7 +1173,8 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
         if (!cfg.s(Cfg.API_KEY).isEmpty()) w.println("api_key=" + cfg.s(Cfg.API_KEY));
         w.println("rtsp=" + (rtsp == null ? "off" : "rtsp://" + cfg.s(Cfg.RTSP_USER) + ":" + cfg.s(Cfg.RTSP_PASS)
                 + "@<panel>:" + cfg.i(Cfg.RTSP_PORT) + "/camera clients=" + rtsp.describe())
-                + " encoder=" + (encoder == null ? "off" : encoder.width + "x" + encoder.height + " frames=" + encoder.frames));
+                + " encoder=" + (encoder == null ? "off" : encoder.width + "x" + encoder.height + " frames=" + encoder.frames)
+                + " mic=" + (mic != null && mic.running() ? mic.level + " dB" : "off"));
         w.println("health: soc=" + health.socTemp() + "C load=" + health.load() + " ram=" + health.ramAvailableMb()
                 + "MB storage=" + health.storageFreePct() + "% front=" + health.foreground()
                 + " speaker=" + speaker.state() + " vol=" + speaker.volume());

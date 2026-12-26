@@ -22,7 +22,7 @@ tools/install.sh 192.168.1.50
 It installs the APK and grants what the app needs, which on a normal phone the user would grant by
 hand: drawing over other apps (the touch watcher and the wake shield), changing system settings
 (brightness and screen timeout), the camera, location (Android 11 only returns BLE scan results
-with it), and leaving battery optimisation. Then it starts the service through `StartActivity`,
+with it), the microphone (used only with `rtsp_audio`), and leaving battery optimisation. Then it starts the service through `StartActivity`,
 because Android 11 only lets a service use the camera and location when it was started from the
 foreground. At boot, `BootReceiver` does the same.
 
@@ -59,6 +59,10 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `rtsp_enabled`, `rtsp_port` | 0, 8554 | the camera as H.264 over RTSP, at `/camera` |
 | `rtsp_user`, `rtsp_pass` | `panel`, - | Digest login (a password is generated when enabling, if empty) |
 | `rtsp_size`, `rtsp_fps`, `rtsp_kbps` | `1600x1200`, 8, 2000 | the encoder |
+| `rtsp_audio` | 0 | the microphone in the stream |
+| `auto_bright`, `bright_dark` | 0, 40 | brightness after the light the camera sees, and its lowest |
+| `light_lo`, `light_hi` | 40, 65 | the light readings (x10) taken as dark and as full light |
+| `update_check`, `update_url` | 1, this repository | ask for new releases every six hours; the `releases/latest` JSON |
 | `api_key`, `api_plaintext` | -, 0 | Noise key in base64 (empty = no encryption); with a key, also accept plaintext |
 | `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass` | -, 1883 | broker |
 | `device_name`, `lang` | -, - | name in Home Assistant; `en` or `es` (empty = the panel's language) |
@@ -66,7 +70,8 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService --e
 | `api_name` | the device name, the first time | the ESPHome name; fixed once set, because Home Assistant refuses an ESPHome device whose name changed |
 
 And commands: `--es cmd dim`, `--es cmd wake`, `--es cmd gen_api_key`, `--es say "text"`,
-`--es navigate /history`, `--es go_home 1`, `--es cmd adb_on`, `--es cmd adb_off`, `--es cmd adb_pause`, `--es led ON`, `--es led_rgb 255,0,0`,
+`--es navigate /history`, `--es go_home 1`, `--es cmd adb_on`, `--es cmd adb_off`, `--es cmd adb_pause`,
+`--es cmd update_check`, `--es cmd update_install`, `--es cmd reboot`, `--es cmd restart_app`, `--es led ON`, `--es led_rgb 255,0,0`,
 `--es led_effect blink`, `--es led_notify '{"color":"green","seconds":5}'`.
 
 ## Status

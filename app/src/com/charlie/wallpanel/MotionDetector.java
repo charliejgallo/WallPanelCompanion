@@ -64,6 +64,43 @@ final class MotionDetector {
     /** mean luma of the last frame (0..255): ~0 = the camera sees nothing (darkness) */
     volatile int luma = -1;
 
+    // how much light there is: the picture's brightness, corrected by how the camera had to expose it
+    private volatile long exposureNs;
+    private volatile int iso;
+    private volatile float light = Float.NaN;
+    private volatile long lightAt;
+
+    /** Light in front of the panel, in stops (+1 = twice the light); NaN without a recent picture. */
+    float light() { return SystemClock.uptimeMillis() - lightAt > 60_000 ? Float.NaN : light; }
+
+    String meter() {
+        return String.format(java.util.Locale.US, "%.1f (luma %d, %.1f ms, iso %d)", light(), luma, exposureNs / 1e6, iso);
+    }
+
+    private final CameraCaptureSession.CaptureCallback meterCb = new CameraCaptureSession.CaptureCallback() {
+        @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest q, android.hardware.camera2.TotalCaptureResult r) {
+            Long e = r.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME);
+            Integer i = r.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY);
+            exposureNs = e == null ? 0 : e;
+            iso = i == null ? 0 : i;
+        }
+    };
+
+    // the camera can stop sending pictures without any error
+    private static final long STALL_MS = 30_000;
+    private volatile long lastFrame, lastAnswer = SystemClock.uptimeMillis();
+
+    /** Now and then: reopens a camera that went quiet. */
+    void checkStalled() {
+        bh.post(() -> {
+            lastAnswer = SystemClock.uptimeMillis();
+            if (running && session != null && lastAnswer - lastFrame > STALL_MS) retry("no picture in 30 s");
+        });
+    }
+
+    /** How long the camera thread has been stuck in a call that does not return. */
+    long stuckMs() { return SystemClock.uptimeMillis() - lastAnswer; }
+
     MotionDetector(Context ctx, Listener l) {
         this.ctx = ctx;
         this.l = l;
@@ -175,6 +212,7 @@ final class MotionDetector {
                     img = r.acquireLatestImage();
                     if (img == null) return;
                     long now = SystemClock.uptimeMillis();
+                    lastFrame = now;
                     if (streamingNow && now - lastProc < intervalMs) return; // the stream runs at 15-20 fps
                     lastProc = now;
                     process(img);
@@ -196,6 +234,7 @@ final class MotionDetector {
                                 new CameraCaptureSession.StateCallback() {
                                     @Override public void onConfigured(CameraCaptureSession s) {
                                         session = s;
+                                        lastFrame = SystemClock.uptimeMillis();
                                         try {
                                             CaptureRequest.Builder b = c.createCaptureRequest(
                                                     stream != null ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
@@ -208,12 +247,12 @@ final class MotionDetector {
                                                 shoot = new Runnable() {
                                                     @Override public void run() {
                                                         if (session != s) return;
-                                                        try { s.capture(req, null, bh); } catch (Exception e) { retry(e.toString()); return; }
+                                                        try { s.capture(req, meterCb, bh); } catch (Exception e) { retry(e.toString()); return; }
                                                         bh.postDelayed(this, intervalMs);
                                                     }
                                                 };
                                                 bh.post(shoot);
-                                            } else s.setRepeatingRequest(req, null, bh);
+                                            } else s.setRepeatingRequest(req, meterCb, bh);
                                             l.onCameraState("ok " + size.getWidth() + "x" + size.getHeight()
                                                     + (fr != null ? " " + fr : "") + (stream != null ? " + stream" : ""));
                                         } catch (Exception e) { retry(e.toString()); }
@@ -251,6 +290,11 @@ final class MotionDetector {
         long tot = 0;
         for (int i = 0; i < cur.length; i++) { cur[i] = cnt[i] == 0 ? 0 : cur[i] / cnt[i]; tot += cur[i]; }
         luma = (int) (tot / cur.length);
+        double lv = Math.log(luma + 1) / Math.log(2);
+        if (exposureNs > 0 && iso > 0) lv += 6 - Math.log(exposureNs / 1e6 * iso / 100) / Math.log(2);
+        float l0 = light();
+        light = Float.isNaN(l0) ? (float) lv : l0 + 0.05f * ((float) lv - l0); // smoothed over ~5 s
+        lightAt = SystemClock.uptimeMillis();
         int[] p = prev;
         prev = cur;
         if (p == null) return;
