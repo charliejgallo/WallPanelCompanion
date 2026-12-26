@@ -102,6 +102,7 @@ final class Proto {
                 } else if (wire == 2) {
                     long[] len = varintAt(msg, i);
                     int start = (int) len[1], n = (int) len[0];
+                    if (n < 0 || n > msg.length - start) break; // longer than the message
                     if (field == wanted) {
                         byte[] out = new byte[n];
                         System.arraycopy(msg, start, out, 0, n);

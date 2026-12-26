@@ -135,6 +135,8 @@ final class RtspServer {
                     if (!request((char) b + readHead(in))) break;
                 }
             } catch (IOException ignored) {
+            } catch (RuntimeException e) { // whatever a client sends must not take the app down
+                Log.w(PanelService.TAG, "rtsp: " + peer + ": bad request", e);
             } finally {
                 close();
                 if (writer != null) writer.interrupt();
@@ -156,7 +158,7 @@ final class RtspServer {
 
         private boolean request(String head) throws IOException {
             String[] lines = head.split("\r\n");
-            String[] first = lines[0].split(" ");
+            String[] first = lines.length == 0 ? lines : lines[0].split(" "); // an empty line has none
             if (first.length < 3) return false;
             String method = first[0], uri = first[1];
             Map<String, String> hd = new HashMap<>();

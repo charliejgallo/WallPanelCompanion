@@ -22,7 +22,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,7 +56,7 @@ final class GattProxy {
     private final Out out;
     private final HandlerThread thread = new HandlerThread("gatt");
     private final Handler h;
-    private final Map<Long, Conn> conns = new LinkedHashMap<>();
+    private final Map<Long, Conn> conns = new java.util.concurrent.ConcurrentHashMap<>(); // describe() reads it from another thread
     private final Map<Long, Object> pairing = new HashMap<>();          // address -> who asked
     private final java.util.Set<Object> freeSubscribers = new java.util.HashSet<>();
     private Object requester;                                           // the client of the request being handled

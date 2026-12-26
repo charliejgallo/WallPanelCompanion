@@ -90,6 +90,7 @@ final class Mqtt implements Runnable {
         if ((t >> 4) != 2 || len < 2) throw new IOException("unexpected reply");
         if (ack[1] != 0) throw new IOException(ack[1] == 4 || ack[1] == 5
                 ? "user or password rejected" : "CONNACK " + ack[1]);
+        if (!running) throw new IOException("stopped"); // replaced while it was connecting
         out = o;
         l.onMqttState("connected to " + host);
 

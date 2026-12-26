@@ -30,6 +30,7 @@ final class BleScanner {
 
     private static final long RESTART_MS = 25 * 60_000L;
     private static final int FLUSH_MS = 100, MAX_BATCH = 32;
+    private static final long QUIET_MS = 120_000; // no advertisement at all in this long: scan again
 
     private final Context ctx;
     private final Sink sink;
@@ -40,7 +41,7 @@ final class BleScanner {
     private volatile boolean running;
     volatile String state = "off";
     private int countThisMinute, lastMinuteCount;
-    private long minuteStart;
+    private long minuteStart, lastHeard;
 
     BleScanner(Context ctx, Sink sink) {
         this.ctx = ctx;
@@ -50,7 +51,7 @@ final class BleScanner {
     }
 
     /** Advertisements received in the last full minute. */
-    int perMinute() { return lastMinuteCount; }
+    int perMinute() { return SystemClock.uptimeMillis() - minuteStart > 120_000 ? 0 : lastMinuteCount; }
 
     void start() {
         if (running) return;
@@ -84,6 +85,7 @@ final class BleScanner {
             // one empty filter: same results as no filter
             scanner.startScan(Collections.singletonList(new ScanFilter.Builder().build()), st, cb);
             state = "scanning";
+            lastHeard = SystemClock.uptimeMillis();
         } catch (SecurityException e) {
             state = "no location permission";
             return;
@@ -137,6 +139,7 @@ final class BleScanner {
         byte[] msg = new Proto().uintForced(1, addr).sintForced(2, r.getRssi()).bytes(4, data).toBytes();
         synchronized (pending) { pending.add(msg); }
         long now = SystemClock.uptimeMillis();
+        lastHeard = now;
         if (now - minuteStart >= 60_000) { lastMinuteCount = countThisMinute; countThisMinute = 0; minuteStart = now; }
         countThisMinute++;
     }
@@ -157,6 +160,13 @@ final class BleScanner {
                 } catch (RuntimeException e) { // never let a send take the whole app down
                     android.util.Log.w(PanelService.TAG, "advertisements", e);
                 }
+            }
+            // Bluetooth switched off and on, or its process restarted: Android drops the scan silently
+            if (scanner != null && SystemClock.uptimeMillis() - lastHeard > QUIET_MS) {
+                android.util.Log.i(PanelService.TAG, "ble: nothing heard in two minutes, scanning again");
+                lastHeard = SystemClock.uptimeMillis();
+                h.removeCallbacks(restart);
+                h.post(restart);
             }
             if (running) h.postDelayed(this, FLUSH_MS);
         }

@@ -96,6 +96,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
                 .setOngoing(true).build();
         startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
 
+        backlight(true); // the app may have been killed with it off, and it stays off
         addWatcher();
         if (Leds.available()) {
             leds = new Leds();
@@ -141,7 +142,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     @Override public void onDestroy() {
         instance = null;
         h.removeCallbacksAndMessages(null);
-        motion.stop();
+        motion.shutdown();
         ble.stop();
         if (api != null) api.stop();
         if (rtsp != null) rtsp.stop();
@@ -602,7 +603,7 @@ public class PanelService extends Service implements MotionDetector.Listener, Mq
     /** ESPHome node names are hostnames: lowercase, digits and '-', at most 31 characters. */
     static String hostname(String s) {
         String n = java.text.Normalizer.normalize(s.toLowerCase(), java.text.Normalizer.Form.NFD)
-                .replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+                .replaceAll("\\p{M}+", "").replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
         if (n.isEmpty()) n = "wall-panel";
         return n.length() > 31 ? n.substring(0, 31) : n;
     }

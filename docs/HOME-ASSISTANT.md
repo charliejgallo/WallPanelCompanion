@@ -21,6 +21,10 @@ adb shell am start-foreground-service -n com.charlie.wallpanel/.PanelService \
   --es mqtt_host 192.168.1.10 --es mqtt_user panel --es mqtt_pass "'secret'"
 ```
 
+To change the broker's password later, `tools/set_mqtt.sh 192.168.1.50` asks for the new one without
+showing it and waits until the panel connects. Switch *Network adb* on **before** changing it in the
+broker: once the panel is off MQTT that switch does not reach it.
+
 The device and its entities appear by MQTT discovery. Topics are `wallpanel/<android id>/...`; the
 panel publishes `online` on `wallpanel/<id>/status`, and the broker `offline` when it goes away.
 

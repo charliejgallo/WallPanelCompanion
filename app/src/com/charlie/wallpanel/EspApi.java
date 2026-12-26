@@ -236,6 +236,8 @@ final class EspApi {
             } catch (SocketTimeoutException e) {
                 Log.i(PanelService.TAG, peer + ": timeout");
             } catch (IOException | GeneralSecurityException ignored) {
+            } catch (RuntimeException e) { // whatever a client sends must not take the app down
+                Log.w(PanelService.TAG, peer + ": bad message", e);
             } finally {
                 close();
             }

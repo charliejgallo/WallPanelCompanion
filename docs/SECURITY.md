@@ -69,6 +69,11 @@ you actually use. [TUNING.md](TUNING.md) lists what was stopped or removed.
 
 ## The rest
 
+- The service that takes settings and commands is not exported, so only root (adb) can reach it.
+  `StartActivity` is open to other apps, and passes nothing on (until 0.7.4 it handed its extras to
+  the service, so any installed app could change the settings or switch network adb on).
+- A malformed request on the RTSP or ESPHome port only drops that client (until 0.7.4 it could close
+  the app, with no login).
 - The ESPHome API is encrypted once a key is set ([BLUETOOTH.md](BLUETOOTH.md)); the key never goes
   over MQTT.
 - The RTSP stream uses Digest login; the video itself is not encrypted, as with any RTSP camera

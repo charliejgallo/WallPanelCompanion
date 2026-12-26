@@ -38,8 +38,9 @@ final class MotionDetector {
 
     private final Context ctx;
     private final Listener l;
-    private HandlerThread thread;
-    private Handler bh;
+    // one thread for good: open() and close() run on it in the order they were asked for
+    private final HandlerThread thread = new HandlerThread("camera");
+    private final Handler bh;
     private CameraDevice cam;
     private CameraCaptureSession session;
     private ImageReader reader;
@@ -55,12 +56,7 @@ final class MotionDetector {
     /** Adds (or with null removes) the encoder's surface: the camera session is rebuilt. */
     void setStreamSurface(android.view.Surface s) {
         streamSurface = s;
-        if (running && bh != null) bh.post(() -> {
-            bh.removeCallbacksAndMessages(null);
-            retryPending = false;
-            close();
-            open();
-        });
+        if (running) bh.post(this::reopen);
     }
 
     private Runnable shoot;
@@ -68,7 +64,12 @@ final class MotionDetector {
     /** mean luma of the last frame (0..255): ~0 = the camera sees nothing (darkness) */
     volatile int luma = -1;
 
-    MotionDetector(Context ctx, Listener l) { this.ctx = ctx; this.l = l; }
+    MotionDetector(Context ctx, Listener l) {
+        this.ctx = ctx;
+        this.l = l;
+        thread.start();
+        bh = new Handler(thread.getLooper());
+    }
 
     /** size: "WxH" from the camera's list, or "" for the smallest. A new size reopens the camera. */
     void setParams(int fps, int cellDelta, String size) {
@@ -76,27 +77,35 @@ final class MotionDetector {
         this.cellDelta = cellDelta;
         if (!size.equals(wantedSize)) {
             wantedSize = size;
-            if (running) bh.post(() -> { close(); open(); });
+            if (running) bh.post(this::reopen);
         }
     }
 
     void start() {
         if (running) return;
         running = true;
-        thread = new HandlerThread("camera");
-        thread.start();
-        bh = new Handler(thread.getLooper());
-        bh.post(this::open);
+        bh.post(this::reopen);
     }
 
     void stop() {
         running = false;
-        if (bh != null) bh.post(() -> { close(); thread.quitSafely(); });
+        bh.post(() -> { cancelRetry(); close(); });
         l.onCameraState("off");
     }
 
+    /** For good: the service is going away. */
+    void shutdown() {
+        stop();
+        bh.post(thread::quitSafely);
+    }
+
+    private void reopen() { cancelRetry(); close(); open(); }
+
     private int gen;              // bumped on every open/close: callbacks of an older camera are ignored
     private boolean retryPending;
+    private final Runnable retryRun = () -> { retryPending = false; open(); };
+
+    private void cancelRetry() { bh.removeCallbacks(retryRun); retryPending = false; }
 
     /** One retry at a time (Android reports a failure through more than one callback). */
     private void retry(String why) {
@@ -109,18 +118,13 @@ final class MotionDetector {
         // ("disabled by policy"), which a service the system restarted after killing it gets.
         if (why.equals("code 3") || why.contains("CAMERA_DISABLED") || why.startsWith("no camera permission"))
             l.onCameraBlocked();
-        if (running) bh.postDelayed(() -> { retryPending = false; open(); }, 15000);
+        if (running) bh.postDelayed(retryRun, 15000);
     }
 
     /** Try again now (after the service was started again from the foreground). */
     void reopenSoon() {
-        if (!running || bh == null) return;
-        bh.post(() -> {
-            if (cam != null || session != null) return;
-            bh.removeCallbacksAndMessages(null);
-            retryPending = false;
-            open();
-        });
+        if (!running) return;
+        bh.post(() -> { if (cam == null && session == null) reopen(); });
     }
 
     private void close() {

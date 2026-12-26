@@ -16,6 +16,7 @@ final class Health {
     private final Context ctx;
     private String foreground = "";
     private long queriedUntil;
+    private static final long OVERLAP_MS = 60_000;
 
     Health(Context ctx) { this.ctx = ctx; }
 
@@ -49,13 +50,16 @@ final class Health {
 
     /**
      * The package in front, from the usage events (needs GET_USAGE_STATS, granted by
-     * tools/install.sh). Empty when unknown.
+     * tools/install.sh). Empty when unknown. Android records an event a moment after it happens, so
+     * each query goes over the last minute again: one that starts where the previous ended misses
+     * the events that were still on their way, for good.
      */
     String foreground() {
         try {
             UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
             long now = System.currentTimeMillis();
-            long from = queriedUntil == 0 ? now - 6 * 3600_000L : queriedUntil;
+            // the first time, and if the clock went back: the last hours
+            long from = queriedUntil == 0 || now < queriedUntil ? now - 6 * 3600_000L : queriedUntil - OVERLAP_MS;
             UsageEvents ev = usm.queryEvents(from, now);
             UsageEvents.Event e = new UsageEvents.Event();
             while (ev.hasNextEvent()) {

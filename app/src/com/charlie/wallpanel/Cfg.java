@@ -100,7 +100,7 @@ final class Cfg {
             case RTSP_FPS: return 30;
             case RTSP_ON: return 1;
             case ADB_MINUTES: return 1440;
-            case API_PORT: case MQTT_PORT: return 65535;
+            case API_PORT: case MQTT_PORT: case RTSP_PORT: return 65535;
         }
         return Integer.MAX_VALUE;
     }

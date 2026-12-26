@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.4 — 2026-12-25
+
+- **The dashboard was reopened every 30 seconds** although it was already in front, and *Dashboard in
+  front* said off: Android records which app came to the front a moment after it happens, and the
+  app missed the event that was still on its way, for good. Each check now goes over the last
+  minute again.
+- **An empty line sent to the RTSP port closed the whole app**, with no login needed: a network scan
+  was enough. A malformed message on the ESPHome port could do the same. Now that client is
+  dropped, and nothing else.
+- **A black screen after a restart of the app.** With *Turn the screen off*, if Android killed the
+  app while the backlight was off, it came back thinking the screen was on, and touches went
+  through to a dashboard nobody could see until the next time it dimmed. The app now switches the
+  backlight on when it starts.
+- **Any app on the panel could change the settings**, network adb included: `StartActivity`, which
+  has to be open to others, handed what it was given on to the service. Now it passes nothing on.
+- **Speaker**: a *Say* sent while the voice was starting was lost, and if the voice failed to start
+  it stayed silent until the next reboot. A media player command that arrived just as something
+  began to play could close the app; and music paused for an announcement that could not be
+  played did not come back.
+- **Bluetooth proxy**: when Android loses the scan (Bluetooth switched off and on), it starts again
+  after two minutes of silence instead of up to 25, and *BLE advertisements* drops to 0 instead of
+  showing the last value.
+- **Camera**: switching it off and on quickly could leave it off.
+- `tools/set_mqtt.sh` gives the panel a new MQTT password without showing it or leaving it in the
+  shell history.
+- Accents in `device_name` no longer leave dashes in the ESPHome name of a new panel (*Jardín* is
+  `jardin`).
+
 ## 0.7.3 — 2026-12-24
 
 - **Home Assistant lost the ESPHome device every 90 seconds**, for a moment: the app dropped a

@@ -35,6 +35,7 @@ final class Speaker {
     private boolean mainPaused, mainWasPlaying;
     private TextToSpeech tts;
     private boolean ttsReady;
+    private final java.util.List<String[]> toSay = new java.util.ArrayList<>(); // {text, lang}, while the TTS starts
     private volatile int state = IDLE;
     private AudioFocusRequest focus;
 
@@ -72,10 +73,12 @@ final class Speaker {
                 if (main != null && main.isPlaying()) { main.pause(); mainWasPlaying = true; }
                 release(false);
                 announce = start(url, true);
+                if (announce == null) announcementOver(); // what it paused goes on
             } else {
                 release(true);
                 mainPaused = false;
                 main = start(url, false);
+                if (main == null) update();
             }
         });
     }
@@ -118,16 +121,24 @@ final class Speaker {
     /** The panel's own TTS (Google TTS on the test panel). lang: "es", "en", "es-AR"...; empty = the panel's. */
     void say(String text, String lang) {
         h.post(() -> {
-            if (tts == null) {
-                tts = new TextToSpeech(ctx, status -> h.post(() -> {
-                    ttsReady = status == TextToSpeech.SUCCESS;
-                    if (!ttsReady) Log.w(PanelService.TAG, "tts init failed: " + status);
-                    else speakNow(text, lang);
-                }));
-                return;
-            }
-            if (ttsReady) speakNow(text, lang);
+            if (ttsReady) { speakNow(text, lang); return; }
+            toSay.add(new String[]{text, lang});
+            if (tts != null) return; // starting: it is said when it is ready
+            tts = new TextToSpeech(ctx, status -> h.post(() -> {
+                java.util.List<String[]> waiting = new java.util.ArrayList<>(toSay);
+                toSay.clear();
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (ttsReady) for (String[] t : waiting) { if (ttsReady) speakNow(t[0], t[1]); } // it may fail halfway
+                else { Log.w(PanelService.TAG, "tts init failed: " + status); dropTts(); }
+            }));
         });
+    }
+
+    /** The next say() starts the TTS again. */
+    private void dropTts() {
+        if (tts != null) tts.shutdown();
+        tts = null;
+        ttsReady = false;
     }
 
     private void speakNow(String text, String lang) {
@@ -138,7 +149,11 @@ final class Speaker {
             @Override public void onDone(String id) { h.post(Speaker.this::announcementOver); }
             @Override public void onError(String id) { h.post(Speaker.this::announcementOver); }
         });
-        tts.speak(text, TextToSpeech.QUEUE_ADD, null, "say-" + System.nanoTime());
+        if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, "say-" + System.nanoTime()) != TextToSpeech.SUCCESS) {
+            Log.w(PanelService.TAG, "tts: not speaking");
+            dropTts();
+            announcementOver();
+        }
     }
 
     // ---------------------------------------------------------------- players
@@ -151,18 +166,22 @@ final class Speaker {
                     .setContentType(isAnnouncement ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
             p.setDataSource(url);
+            // each of these runs a moment later: by then another play or a stop may have released it
             p.setOnPreparedListener(mp -> h.post(() -> {
+                if (mp != (isAnnouncement ? announce : main)) return;
                 requestFocus(isAnnouncement);
                 mp.start();
                 update();
             }));
             p.setOnCompletionListener(mp -> h.post(() -> {
+                if (mp != (isAnnouncement ? announce : main)) return;
                 if (isAnnouncement) announcementOver();
                 else { release(true); update(); }
             }));
             p.setOnErrorListener((mp, what, extra) -> {
                 Log.w(PanelService.TAG, "player error " + what + "/" + extra + " for " + url);
                 h.post(() -> {
+                    if (mp != (isAnnouncement ? announce : main)) return;
                     if (isAnnouncement) announcementOver();
                     else { release(true); update(); }
                 });
