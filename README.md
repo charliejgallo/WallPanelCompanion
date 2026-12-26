@@ -70,11 +70,11 @@ documented with the way out ([HARDWARE.md](docs/HARDWARE.md#never-install-increm
 2. **Clean it up** ([TUNING.md](docs/TUNING.md)): free the storage, keep only Home Assistant in the
    foreground, make it the home app.
 3. **Install the app**: the latest APK,
-   [`wallpanel-0.7.3.apk`](../../releases/download/v0.7.3/wallpanel-0.7.3.apk) from
-   [release 0.7.3](../../releases/tag/v0.7.3), or build it ([BUILDING.md](docs/BUILDING.md)):
+   [`wallpanel-0.7.4.apk`](../../releases/download/v0.7.4/wallpanel-0.7.4.apk) from
+   [release 0.7.4](../../releases/tag/v0.7.4), or build it ([BUILDING.md](docs/BUILDING.md)):
 
    ```bash
-   MQTT_HOST=192.168.1.10 MQTT_USER=panel MQTT_PASSWORD=secret tools/install.sh 192.168.1.50 wallpanel-0.7.3.apk
+   MQTT_HOST=192.168.1.10 MQTT_USER=panel MQTT_PASSWORD=secret tools/install.sh 192.168.1.50 wallpanel-0.7.4.apk
    ```
 
    Then reboot the panel once. `tools/install.sh` never installs incrementally: on these panels an
@@ -106,8 +106,9 @@ against it; [tools/](tools) the backup, cleanup and install scripts. Changes are
 
 ## Status
 
-**Current release: [0.7.3](../../releases/tag/v0.7.3)** (2026-12-24). The ESPHome connection
-(speaker and Bluetooth proxy) no longer drops every 90 seconds. Every change is in
+**Current release: [0.7.4](../../releases/tag/v0.7.4)** (2026-12-25). The dashboard is no longer
+reopened every 30 seconds, a malformed network request no longer closes the app, and other apps on
+the panel can no longer change its settings: update from any earlier version. Every change is in
 [CHANGELOG.md](CHANGELOG.md).
 
 Tested on one panel: build `XB-RK3566-NR-EN-02MJ101-HNH9365-EDITION11-20250210` (Android 11,
