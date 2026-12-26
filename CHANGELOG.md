@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.1 — unreleased
+## 0.8.1 — 2026-12-25
 
 - **No false *Camera problem* after a restart of the app.** Android refuses the camera for an instant
   when it restarts the app in the background, and that instant could stay in Home Assistant for a
